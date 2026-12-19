@@ -101,3 +101,7 @@ both polarities.
 | `examples/` | A boot log as text and as a 1 MS/s inverted-UART capture |
 | `install.sh` | Installs the Debian/Ubuntu packages |
 | `logs/` | Session logs and saved captures (not committed) |
+
+## License
+
+[MIT](LICENSE)
