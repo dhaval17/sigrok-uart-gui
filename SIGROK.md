@@ -167,7 +167,9 @@ The tests check this from 9600 to 921600 baud, at both polarities.
 
 ### By hand, from the waveform
 
-The GUI's waveform pane does the same steps visibly:
+The GUI's waveform pane does the same steps visibly. The step-by-step
+guide with screenshots is [docs/BAUD-AND-POLARITY.md](docs/BAUD-AND-POLARITY.md).
+In short:
 
 - **Cursors:** put A and B on two edges and enter how many bit times lie
   between them; baud = bits × sample rate ÷ samples between the cursors.

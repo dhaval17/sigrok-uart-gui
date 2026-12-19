@@ -9,9 +9,11 @@ import bisect
 import math
 import re
 
-from PyQt5.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import (QBrush, QColor, QFont, QFontMetrics, QPainter,
-                         QPainterPath, QPen, QPolygonF)
+from pathlib import Path
+
+from PyQt5.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import (QColor, QDesktopServices, QFont, QFontMetrics,
+                         QPainter, QPainterPath, QPen, QPolygonF)
 from PyQt5.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout,
                              QLabel, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
                              QToolButton, QVBoxLayout, QWidget)
@@ -749,7 +751,9 @@ class WaveformPane(QWidget):
         for text, tip, fn in (("−", "Zoom out", lambda: self.view.zoom(2.0)),
                               ("+", "Zoom in", lambda: self.view.zoom(0.5)),
                               ("Fit", "Show the whole capture", self.view.fit),
-                              ("✕ Cursors", "Remove cursors A and B", self.view.clear_cursors)):
+                              ("✕ Cursors", "Remove cursors A and B", self.view.clear_cursors),
+                              ("?", "How to find the baud rate and polarity "
+                                    "(docs/BAUD-AND-POLARITY.md)", self.open_guide)):
             b = QToolButton(text=text)
             b.setToolTip(tip)
             b.clicked.connect(fn)
@@ -792,6 +796,11 @@ class WaveformPane(QWidget):
                               f"{cfg.baud} baud{', inverted' if cfg.invert else ''}")
         self.view.set_source(buf, rate, events, starts, cfg.data_bits, cfg.stop_bits,
                              self.bit_samples)
+
+    @staticmethod
+    def open_guide() -> None:
+        guide = Path(__file__).resolve().parent / "docs" / "BAUD-AND-POLARITY.md"
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(guide)))
 
     def _hover(self, s) -> None:
         self.hover_lbl.setText(f"{s / self.view.rate:.6f} s" if s is not None else "")

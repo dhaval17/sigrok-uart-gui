@@ -34,6 +34,11 @@ and the raw waveform as well as the text.
   width they give. **Detect (view)** / **Detect (all)** also work out the
   polarity and check the result by decoding with sigrok-cli; **Apply** uses
   it.
+
+  **Step-by-step guide:** [docs/BAUD-AND-POLARITY.md](docs/BAUD-AND-POLARITY.md)
+  covers how to tell an inverted line from a normal one and how to measure
+  the baud rate by hand or automatically, with worked examples on the
+  bundled capture. The **?** button in the waveform header opens it.
 - **Auto-detect** of baud rate and polarity from the raw signal (see
   [SIGROK.md](SIGROK.md#detecting-baud-rate-and-polarity)). A banner warns
   when many frames fail to decode.
@@ -81,7 +86,8 @@ No pip packages are needed.
    Leave VCC unconnected.
 2. Choose **Logic analyzer** and press **Scan** if it isn't listed.
 3. Set the baud rate and polarity, or press **Auto-detect** and make the
-   device print something (e.g. power it on) during the capture.
+   device print something (e.g. power it on) during the capture. Don't
+   know them? See [docs/BAUD-AND-POLARITY.md](docs/BAUD-AND-POLARITY.md).
 4. **Start** (F5), then power the device on.
 
 No hardware? Choose **Demo replay** and press Start, or drop
@@ -132,6 +138,7 @@ both polarities.
 | `waveform.py` | The waveform pane: drawing, cursors, pulse-width histogram |
 | `sigrok_uart.py` | sigrok-cli commands, output parsing, auto-detect, raw-sample buffer, signal simulator; CLI |
 | `SIGROK.md` | sigrok-cli recipes and gotchas for UART work |
+| `docs/BAUD-AND-POLARITY.md` | Guide: finding the baud rate and polarity from the waveform |
 | `examples/` | A boot log as text and as a 1 MS/s inverted-UART capture |
 | `assets/` | Images used by the GUI's theme |
 | `install.sh` | Installs the Debian/Ubuntu packages |
