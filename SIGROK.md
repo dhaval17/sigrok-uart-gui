@@ -104,7 +104,12 @@ sigrok-cli -i boot.bin -I binary:numchannels=1:samplerate=1000000 -C 0=D0 -o boo
 - At 1 MS/s the raw stream is 1 MB/s, about 3.6 GB per hour. Compress it to
   `.sr` when the capture ends.
 
-This is the GUI's "Save raw samples" mode, with Python standing in for `tee`.
+The GUI always captures this way, with Python standing in for `tee`: the
+raw samples feed the waveform view (the last 100 M samples are kept in
+memory) and, with "Save raw samples", a `.bin` file that becomes a `.sr`.
+Reading the capture and feeding the decoder run on their own threads, and
+the decoder is fed from a queue. A slow decoder or a busy window then never
+holds up the analyzer: the decoder catches up from memory.
 
 ## Gotchas
 
@@ -159,6 +164,24 @@ Result: 115200 baud, inverted
 ```
 
 The tests check this from 9600 to 921600 baud, at both polarities.
+
+### By hand, from the waveform
+
+The GUI's waveform pane does the same steps visibly:
+
+- **Cursors:** put A and B on two edges and enter how many bit times lie
+  between them; baud = bits × sample rate ÷ samples between the cursors.
+  Each cursor sits within ±1 sample of the true edge, so the reading is good
+  to about ±(100 ÷ samples spanned) %. One bit at 1 MS/s and 115200 baud is
+  only 8.68 samples, so a single pulse reads as 8 or 9 samples (about ±12 %).
+  Spanning a whole frame (start bit to the next start bit, 10 bits) or a
+  run of bytes gets well under 1 %.
+- **Histogram:** the pulse widths in view, with dotted lines at 1, 2, 3 …
+  times the estimated bit width (step 2 above). If the bars sit on the
+  lines, the estimate is right; bars between the lines mean noise or a
+  non-UART signal.
+- **Detect (view / all):** steps 2–5 on the visible samples or the whole
+  capture.
 
 ## Not done yet
 

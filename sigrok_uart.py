@@ -25,6 +25,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -273,6 +274,18 @@ class TextAssembler:
         self._utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._esc = ""  # pending ANSI escape sequence
         self._prev_line: float | None = None
+        # first sample of every line of output, so a line can be found in the signal
+        self.block_starts: list[int] = []
+        self._block_open = False
+
+    def _emitted(self, text: str, sample: int) -> str:
+        if text:
+            if not self._block_open:
+                self.block_starts.append(sample)
+                self._block_open = True
+            if text.endswith("\n"):
+                self._block_open = False
+        return text
 
     def stamp(self, seconds: float) -> str:
         if self.mode == "delta":
@@ -291,9 +304,9 @@ class TextAssembler:
                 self.at_line_start = False
             tag = {"frame_error": "FE", "parity_error": "PE", "break": "BRK"}.get(ev.kind, "?")
             out.append(f"\u27e8{tag}\u27e9")
-            return "".join(out)
+            return self._emitted("".join(out), ev.start)
         for ch in self._utf8.decode(bytes([ev.value & 0xFF])):
-            out.append(self._char(ch, seconds))
+            out.append(self._emitted(self._char(ch, seconds), ev.start))
         return "".join(out)
 
     def _char(self, ch: str, seconds: float) -> str:
@@ -339,7 +352,9 @@ class HexDumper:
         self.offset = 0
         self._row: list[int] = []
         self._row_seconds = 0.0
+        self._row_sample = 0
         self._last_end: int | None = None
+        self.row_starts: list[int] = []   # first sample of every emitted row
 
     def feed(self, ev: Event, seconds: float) -> list[str]:
         if ev.kind != "data":
@@ -350,6 +365,7 @@ class HexDumper:
             rows += self.flush()
         if not self._row:
             self._row_seconds = seconds
+            self._row_sample = ev.start
         self._row.append(ev.value & 0xFF)
         self._last_end = ev.end
         if len(self._row) >= self.width:
@@ -365,6 +381,7 @@ class HexDumper:
         line = (f"[{self._row_seconds:12.6f}]  {self.offset:08X}  "
                 f"{hexpart:<{self.width * 3 - 1}}  |{asc}|")
         self.offset += len(row)
+        self.row_starts.append(self._row_sample)
         return [line]
 
 
@@ -442,7 +459,6 @@ def capture_samples(driver: str, samplerate: int, channel: str, seconds: float,
     p = subprocess.Popen(raw_capture_cmd(driver, samplerate, channel),
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE)
-    import threading
     chunks: list[bytes] = []
     total = [0]
 
@@ -627,6 +643,113 @@ def detect(samples: bytes, samplerate: int, verify: bool = True,
             res.notes.append("Still many frame errors: the baud rate may be "
                              "non-standard or the signal noisy.")
     return res
+
+
+# --------------------------------------------------------------------------
+# raw samples in memory (for the waveform view) and measuring on them
+
+def edges(bits: bytes, offset: int = 0) -> list[int]:
+    """Sample numbers where the line changes level (bits: one 0/1 per byte)."""
+    return [offset + m.start() for m in re.finditer(rb"\x00+|\x01+", bits)][1:]
+
+
+def baud_from_span(span_samples: float, bits: int, samplerate: int) -> float:
+    """Baud rate if `bits` bit times take `span_samples` samples."""
+    return bits * samplerate / span_samples
+
+
+class RawBuffer:
+    """The raw samples of one line, one byte (0 or 1) per sample, kept in
+    memory for the waveform view. Holds at most `cap` samples: beyond that
+    the oldest are dropped, but sample numbers stay absolute (they match the
+    decoder's). Thread-safe: a capture thread appends, the GUI reads."""
+
+    BLOCK = 256  # summary granularity for drawing zoomed-out views
+
+    def __init__(self, cap: int = 100_000_000) -> None:
+        self.cap = cap
+        self.lock = threading.Lock()
+        self.clear()
+
+    def clear(self) -> None:
+        with self.lock:
+            self.data = bytearray()
+            self.blocks = bytearray()   # per BLOCK: 0 low, 1 high, 2 both
+            self.base = 0               # sample number of data[0]
+            self.dropped = False
+
+    @property
+    def start(self) -> int:
+        return self.base
+
+    @property
+    def end(self) -> int:
+        return self.base + len(self.data)
+
+    def __len__(self) -> int:
+        return len(self.data)
+
+    def append(self, chunk: bytes) -> None:
+        bits = chunk.translate(_BIT0)
+        B = self.BLOCK
+        with self.lock:
+            self.data += bits
+            for i in range(len(self.blocks), len(self.data) // B):
+                seg = self.data[i * B:(i + 1) * B]
+                self.blocks.append(2 if (0 in seg and 1 in seg) else seg[0])
+            if len(self.data) > self.cap:
+                drop = (len(self.data) - int(self.cap * 0.8)) // B * B
+                del self.data[:drop]
+                del self.blocks[:drop // B]
+                self.base += drop
+                self.dropped = True
+
+    def get(self, s0: float, s1: float) -> bytes:
+        """Samples [s0, s1), clipped to what is held."""
+        with self.lock:
+            a = max(int(s0), self.base) - self.base
+            b = min(int(s1), self.base + len(self.data)) - self.base
+            return bytes(self.data[a:b]) if b > a else b""
+
+    def column_states(self, x0: float, spp: float, ncols: int) -> bytearray:
+        """For drawing: per pixel column of `spp` samples starting at sample
+        x0, 0 = all low, 1 = all high, 2 = both, 3 = no samples."""
+        out = bytearray(ncols)
+        B = self.BLOCK
+        with self.lock:
+            data, blocks, base = self.data, self.blocks, self.base
+            n = len(data)
+            for c in range(ncols):
+                a = int(x0 + c * spp) - base
+                b = max(int(x0 + (c + 1) * spp) - base, a + 1)
+                if b <= 0 or a >= n:
+                    out[c] = 3
+                    continue
+                a, b = max(a, 0), min(b, n)
+                if b - a > 4 * B and b // B <= len(blocks):
+                    seg = blocks[a // B:b // B]
+                    out[c] = 2 if (2 in seg or (0 in seg and 1 in seg)) else seg[0]
+                else:
+                    seg = data[a:b]
+                    out[c] = 2 if (0 in seg and 1 in seg) else seg[0]
+        return out
+
+    def nearest_edge(self, s: float, radius: float) -> int | None:
+        a = max(self.start, int(s - radius))
+        es = edges(self.get(a, s + radius + 1), a)
+        return min(es, key=lambda e: abs(e - s)) if es else None
+
+    def pulse_at(self, s: float, radius: float) -> tuple[int, int] | None:
+        """(first, end) sample of the pulse (run of one level) containing s,
+        or None if it is not wholly within s +- radius."""
+        a = max(self.start, int(s - radius))
+        bits = self.get(a, s + radius + 1)
+        for m in re.finditer(rb"\x00+|\x01+", bits):
+            if a + m.start() <= s < a + m.end():
+                if m.start() == 0 or m.end() == len(bits):
+                    return None   # cut off: the edge is beyond the search window
+                return a + m.start(), a + m.end()
+        return None
 
 
 # --------------------------------------------------------------------------

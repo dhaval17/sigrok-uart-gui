@@ -5,7 +5,7 @@ A desktop console for reading a UART through a USB logic analyzer, built on
 line: an **inverted** TX, an unknown baud rate, or when you want timestamps
 and the raw waveform as well as the text.
 
-![Console with timestamps](docs/images/console.png)
+![Console, with the waveform of the clicked line and a baud-rate measurement](docs/images/waveform.png)
 
 ## Features
 
@@ -20,6 +20,20 @@ and the raw waveform as well as the text.
   `⟨PE⟩` parity error, `⟨BRK⟩` break).
 - **Hex dump** that starts a new row when the line goes quiet, so bursts
   stay visible.
+- **Waveform** of the raw line under the console, with the decoded frames
+  drawn below it: start bit, each data bit, stop bit, the byte and any
+  errors. Wheel to zoom (down to single samples), drag to pan, **click a
+  console or hex line to jump to it**, and Follow to watch a live capture.
+- **Baud rate from the waveform, by hand:** click to place cursor A,
+  right-click for B (they snap to edges), say how many bits lie between
+  them, and read off the baud rate, the nearest standard rate and how
+  accurate the reading is. Double-click a pulse to measure it. **Use** puts
+  the result in the UART settings.
+- **Baud rate from the waveform, automatically:** a histogram of the pulse
+  widths in view shows the bunches at 1, 2, 3 … bit times and the bit
+  width they give. **Detect (view)** / **Detect (all)** also work out the
+  polarity and check the result by decoding with sigrok-cli; **Apply** uses
+  it.
 - **Auto-detect** of baud rate and polarity from the raw signal (see
   [SIGROK.md](SIGROK.md#detecting-baud-rate-and-polarity)). A banner warns
   when many frames fail to decode.
@@ -33,9 +47,13 @@ and the raw waveform as well as the text.
   it, or a text file to replay it as a demo signal. The window remembers
   its settings and layout.
 
-| Hex view | Wrong polarity: errors flagged |
+| Down to the bits and samples | Wrong polarity: errors flagged |
 |---|---|
-| ![Hex view](docs/images/hex.png) | ![Wrong polarity](docs/images/wrong-polarity.png) |
+| ![Waveform zoomed to single bits](docs/images/waveform-bits.png) | ![Wrong polarity](docs/images/wrong-polarity.png) |
+
+| Live demo replay | Hex view |
+|---|---|
+| ![Console during the demo replay](docs/images/console.png) | ![Hex view](docs/images/hex.png) |
 
 The screenshots show the demo replay and the example capture: a real
 set-top-box boot log re-encoded as an inverted 115200-baud signal.
@@ -75,6 +93,7 @@ No hardware? Choose **Demo replay** and press Start, or drop
 | Ctrl+O | Open and decode a capture |
 | Ctrl+F, F3, Shift+F3 | Find, next, previous |
 | Ctrl+B | Show / hide the settings sidebar |
+| Ctrl+J | Show / hide the waveform |
 | Ctrl+ + / Ctrl+ - / Ctrl+0 | Bigger / smaller / default font |
 | Ctrl+L | Clear |
 | Ctrl+S | Save the console text |
@@ -110,7 +129,8 @@ both polarities.
 | File | What it is |
 |---|---|
 | `uart_gui.py` | The GUI (PyQt5) |
-| `sigrok_uart.py` | sigrok-cli commands, output parsing, auto-detect, signal simulator; CLI |
+| `waveform.py` | The waveform pane: drawing, cursors, pulse-width histogram |
+| `sigrok_uart.py` | sigrok-cli commands, output parsing, auto-detect, raw-sample buffer, signal simulator; CLI |
 | `SIGROK.md` | sigrok-cli recipes and gotchas for UART work |
 | `examples/` | A boot log as text and as a 1 MS/s inverted-UART capture |
 | `assets/` | Images used by the GUI's theme |

@@ -128,6 +128,67 @@ class Signal(unittest.TestCase):
         self.assertEqual(su.run_lengths(b"\x00\x00\x01\x03\x02"), [(0, 2), (1, 2), (0, 1)])
 
 
+class LineStarts(unittest.TestCase):
+    def test_block_starts(self):
+        asm = su.TextAssembler(timestamps=False)
+        text = "".join(asm.feed(e, 0) for e in data_events(b"ab\n\ncd\n"))
+        self.assertEqual(text.split("\n")[:3], ["ab", "", "cd"])
+        # one start per output line: 'a' at 0, the empty line's \n at 300, 'c' at 400
+        self.assertEqual(asm.block_starts, [0, 300, 400])
+
+    def test_hex_row_starts(self):
+        h = su.HexDumper(gap_samples=500, width=4)
+        evs = data_events(b"abcdef")
+        for e in evs:
+            h.feed(e, 0)
+        h.flush()
+        self.assertEqual(h.row_starts, [0, 400])
+
+
+class Raw(unittest.TestCase):
+    def test_buffer_and_states(self):
+        b = su.RawBuffer(cap=10_000)
+        b.append(b"\x00" * 1000 + b"\x01" * 1000 + b"\x02\x03" * 500)  # bit 0 only
+        self.assertEqual((b.start, b.end), (0, 3000))
+        self.assertEqual(b.get(998, 1002), b"\x00\x00\x01\x01")
+        st = b.column_states(0, 500, 6)
+        self.assertEqual(list(st), [0, 0, 1, 1, 2, 2])
+        st = b.column_states(0, 1500, 3)                # wide columns use the block summary
+        self.assertEqual(list(st), [2, 2, 3])
+
+    def test_cap_keeps_absolute_numbers(self):
+        b = su.RawBuffer(cap=4096)
+        b.append(b"\x00" * 4000)
+        b.append(b"\x01" * 4000)
+        self.assertLessEqual(len(b), 4096)
+        self.assertTrue(b.dropped)
+        self.assertEqual(b.end, 8000)
+        self.assertEqual(b.get(7990, 8000), b"\x01" * 10)
+        self.assertEqual(b.get(0, 10), b"")             # dropped
+
+    def test_edges_and_pulses(self):
+        b = su.RawBuffer()
+        b.append(b"\x00" * 10 + b"\x01" * 9 + b"\x00" * 20)
+        self.assertEqual(su.edges(b.get(0, 39)), [10, 19])
+        self.assertEqual(b.nearest_edge(12, 5), 10)
+        self.assertEqual(b.nearest_edge(17, 5), 19)
+        self.assertIsNone(b.nearest_edge(30, 3))
+        self.assertEqual(b.pulse_at(14, 100), (10, 19))
+        self.assertIsNone(b.pulse_at(14, 3))            # edges outside the window
+
+    def test_baud_from_span(self):
+        rate = 1_000_000
+        sig = su.UartSignal(TEXT, rate, lead_in=0.001).read_all()
+        b = su.RawBuffer()
+        b.append(sig)
+        es = su.edges(b.get(0, len(sig)))
+        # first edge is a start bit; the start bit of the next byte is 10 bits on
+        first = es[0]
+        nxt = min(e for e in es if e > first + 9.5 * rate / 115200)
+        self.assertAlmostEqual(su.baud_from_span(1000, 1, rate), 1000)
+        self.assertEqual(su.snap_baud(su.baud_from_span(nxt - first, 10, rate)), 115200)
+
+
 def decode(samples: bytes, rate: int, cfg: su.UartConfig) -> bytes:
     cmd = [su.SIGROK_CLI, *su.stdin_args(rate), "-P", cfg.decoder_spec("0"),
            "-A", su.ANNOTATIONS, "--protocol-decoder-samplenum"]

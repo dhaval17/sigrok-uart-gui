@@ -2,8 +2,9 @@
 """Graphical UART console for a sigrok logic analyzer.
 
 Captures with sigrok-cli, decodes with sigrok's uart decoder, and shows the
-console text (with timestamps), a hex dump, and the exact sigrok-cli
-commands. Sources: a live analyzer, a saved capture (.sr/.vcd/.bin), or a
+console text (with timestamps), a hex dump, the waveform with the decoded
+frames (where the baud rate can be measured by hand or automatically), and
+the exact sigrok-cli commands. Sources: a live analyzer, a saved capture (.sr/.vcd/.bin), or a
 demo replay that needs no hardware.
 
 Needs Python 3, PyQt5 (sudo apt install python3-pyqt5) and sigrok-cli.
@@ -11,16 +12,20 @@ Needs Python 3, PyQt5 (sudo apt install python3-pyqt5) and sigrok-cli.
 
 from __future__ import annotations
 
+import bisect
 import os
+import queue
 import re
 import shutil
 import signal
+import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
-from PyQt5.QtCore import (QObject, QProcess, QSettings, QThread, QTimer, Qt,
+from PyQt5.QtCore import (QEvent, QObject, QProcess, QSettings, QThread, QTimer, Qt,
                           pyqtSignal)
 from PyQt5.QtGui import (QColor, QFont, QFontDatabase, QFontInfo, QIntValidator,
                          QKeySequence, QPalette, QSyntaxHighlighter,
@@ -34,6 +39,7 @@ from PyQt5.QtWidgets import (QAction, QApplication, QCheckBox, QComboBox,
                              QWidget)
 
 import sigrok_uart as su
+from waveform import WaveformPane
 
 APP_DIR = Path(__file__).resolve().parent
 LOG_DIR = APP_DIR / "logs"
@@ -112,6 +118,14 @@ QScrollBar::handle:vertical { min-height: 30px; }
 QScrollBar::handle:horizontal { min-width: 30px; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QWidget#waveHeader { background: %(panel)s; border-top: 1px solid %(border)s;
+    border-bottom: 1px solid %(border)s; }
+QWidget#measurePanel, QScrollArea#measureScroll { background: %(panel)s; }
+QScrollArea#measureScroll { border-left: 1px solid %(border)s; }
+QLabel#hintLabel { color: #6b707a; font-size: 11px; }
+QLabel#mutedLabel { color: %(muted)s; }
+QFrame#sep { color: %(border)s; background: %(border)s; max-height: 1px; border: none; }
+QSplitter::handle:vertical { height: 1px; }
 QToolTip { background: %(button)s; color: %(text)s; border: 1px solid %(border)s;
     padding: 4px; }
 """ % C
@@ -200,22 +214,25 @@ class ConsoleHighlighter(QSyntaxHighlighter):
 # --------------------------------------------------------------------------
 # a capture session: sigrok-cli processes (and the demo signal generator)
 
-def sigint(proc: QProcess) -> None:
-    pid = proc.processId()
-    if pid and proc.state() != QProcess.NotRunning:
+def sigint(proc: subprocess.Popen | None) -> None:
+    if proc and proc.poll() is None:
         try:
-            os.kill(pid, signal.SIGINT)   # sigrok-cli stops cleanly on SIGINT
+            proc.send_signal(signal.SIGINT)   # sigrok-cli stops cleanly on SIGINT
         except ProcessLookupError:
             pass
 
 
 class Session(QObject):
-    """One run. Three layouts:
+    """One run, on background threads so a busy window never stalls the
+    analyzer:
 
-      analyzer -> sigrok-cli (capture + decode)                      -> events
-      analyzer -> sigrok-cli -O binary -> [raw file] -> sigrok-cli -i - -> events
-      demo     -> python UART signal   -> [raw file] -> sigrok-cli -i - -> events
-      file     -> sigrok-cli -i FILE (decode)                         -> events
+      analyzer -> sigrok-cli -O binary ─┐
+      demo     -> python UART signal ───┴> raw buffer (waveform)
+                                          [raw .bin file -> .sr at the end]
+                                          sigrok-cli -i - (decoder) -> events
+      file     -> sigrok-cli -i FILE (decoder) -> events
+
+    Signals are emitted from worker threads; Qt queues them to the window.
     """
 
     events = pyqtSignal(list)
@@ -224,169 +241,203 @@ class Session(QObject):
 
     def __init__(self, source: str, cfg: su.UartConfig, samplerate: int, *,
                  driver: str = "", path: str = "", raw_path: Path | None = None,
+                 raw_buffer: su.RawBuffer | None = None,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.source, self.cfg, self.samplerate = source, cfg, samplerate
         self.driver, self.path, self.raw_path = driver, path, raw_path
-        self.decoder: QProcess | None = None
-        self.feeder: QProcess | None = None
-        self.timer: QTimer | None = None
-        self.signal_gen: su.UartSignal | None = None
+        self.raw_buffer = raw_buffer
+        self.decoder: subprocess.Popen | None = None
+        self.capture: subprocess.Popen | None = None
         self.raw_file = None
-        self.parser = su.AnnotationParser()
+        self.queue: queue.Queue = queue.Queue()
         self.samples_in = 0
         self.stopping = False
         self.errors: list[str] = []
+        self._stop = threading.Event()
         self._done = False
+        self._threads: list[threading.Thread] = []
 
     # -- helpers
-    def _proc(self, cmd: list[str], name: str) -> QProcess:
-        p = QProcess(self)
-        p.setProgram(cmd[0])
-        p.setArguments(cmd[1:])
-        p.readyReadStandardError.connect(lambda: self._stderr(p, name))
+    def _popen(self, cmd: list[str], name: str, stdin=subprocess.DEVNULL) -> subprocess.Popen:
         self.log.emit(f"$ {su.shell_join(cmd)}")
+        p = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE)
+        self._thread(self._read_stderr, p, name)
         return p
 
-    def _stderr(self, p: QProcess, name: str) -> None:
-        text = bytes(p.readAllStandardError()).decode(errors="replace").strip()
-        for line in text.splitlines():
-            self.errors.append(line)
-            self.log.emit(f"[{name}] {line}")
+    def _thread(self, fn, *args) -> threading.Thread:
+        t = threading.Thread(target=fn, args=args, daemon=True)
+        self._threads.append(t)
+        t.start()
+        return t
+
+    def _read_stderr(self, p: subprocess.Popen, name: str) -> None:
+        for raw in p.stderr:
+            line = raw.decode(errors="replace").strip()
+            if line:
+                self.errors.append(line)
+                self.log.emit(f"[{name}] {line}")
 
     # -- start
     def start(self) -> None:
         cfg = self.cfg
-        piped = self.source == SRC_DEMO or (self.source == SRC_DEVICE and self.raw_path)
-        if self.source == SRC_FILE:
-            args = su.file_args(self.path, self.samplerate)
-            cmd = su.decode_cmd(args, cfg)
-        elif piped:
-            cmd = su.decode_cmd(su.stdin_args(self.samplerate), cfg, channel="0")
-        else:
-            cmd = su.decode_cmd(su.device_args(self.driver, self.samplerate, cfg.channel), cfg)
+        piped = self.source != SRC_FILE
+        try:
+            if piped:
+                cmd = su.decode_cmd(su.stdin_args(self.samplerate), cfg, channel="0")
+                self.decoder = self._popen(cmd, "decoder", stdin=subprocess.PIPE)
+            else:
+                cmd = su.decode_cmd(su.file_args(self.path, self.samplerate), cfg)
+                self.decoder = self._popen(cmd, "decoder")
+            self._reader = self._thread(self._read_decoder)
+            if piped:
+                if self.raw_path:
+                    self.raw_path.parent.mkdir(parents=True, exist_ok=True)
+                    self.raw_file = open(self.raw_path, "wb")
+                self._thread(self._write_decoder)
+                if self.source == SRC_DEVICE:
+                    self.capture = self._popen(
+                        su.raw_capture_cmd(self.driver, self.samplerate, cfg.channel),
+                        "capture", stdin=subprocess.PIPE)  # kept open: EOF may stop it
+                    self._thread(self._read_capture)
+                else:
+                    self.log.emit(f"(demo: replaying {Path(self.path).name} as a "
+                                  f"{su.DEMO_BAUD} baud, "
+                                  f"{'inverted' if su.DEMO_INVERTED else 'normal'} UART "
+                                  f"at {su.format_rate(self.samplerate)}Sa/s)")
+                    self._thread(self._demo_loop, Path(self.path).read_bytes())
+        except OSError as e:
+            self.errors.append(str(e))
+            self.log.emit(f"could not start sigrok-cli: {e}")
+            self.stopping = True
+            self._end_feed()
+            QTimer.singleShot(0, lambda: self._finish())
+            return
+        self._thread(self._monitor)
 
-        self.decoder = self._proc(cmd, "decoder")
-        self.decoder.readyReadStandardOutput.connect(self._decoded)
-        self.decoder.finished.connect(self._decoder_finished)
-        self.decoder.errorOccurred.connect(self._proc_error)
-        self.decoder.start()
-
-        if self.raw_path:
-            self.raw_path.parent.mkdir(parents=True, exist_ok=True)
-            self.raw_file = open(self.raw_path, "wb")
-
-        if self.source == SRC_DEVICE and self.raw_path:
-            self.feeder = self._proc(
-                su.raw_capture_cmd(self.driver, self.samplerate, cfg.channel), "capture")
-            self.feeder.readyReadStandardOutput.connect(self._captured)
-            self.feeder.finished.connect(self._feeder_finished)
-            self.feeder.errorOccurred.connect(self._proc_error)
-            self.feeder.start()
-        elif self.source == SRC_DEMO:
-            text = Path(self.path).read_bytes()
-            self.signal_gen = su.UartSignal(text, self.samplerate)
-            self.log.emit(f"(demo: replaying {Path(self.path).name} as a "
-                          f"{su.DEMO_BAUD} baud, "
-                          f"{'inverted' if su.DEMO_INVERTED else 'normal'} UART "
-                          f"at {su.format_rate(self.samplerate)}Sa/s)")
-            self._t0 = time.monotonic()
-            self.timer = QTimer(self)
-            self.timer.timeout.connect(self._demo_tick)
-            self.timer.start(20)
-
-    # -- data flow
+    # -- data flow (worker threads)
     def _feed(self, data: bytes) -> None:
         self.samples_in += len(data)
         if self.raw_file:
             self.raw_file.write(data)
-        if self.decoder and self.decoder.state() == QProcess.Running:
-            self.decoder.write(data)
+        if self.raw_buffer is not None:
+            self.raw_buffer.append(data)
+        self.queue.put(data)
 
-    def _captured(self) -> None:
-        self._feed(bytes(self.feeder.readAllStandardOutput()))
+    def _end_feed(self) -> None:
+        if self.raw_file:
+            self.raw_file.close()
+            self.raw_file = None
+        self.queue.put(None)
 
-    def _demo_tick(self) -> None:
-        due = int((time.monotonic() - self._t0) * self.samplerate) - self.samples_in
-        due = min(due, self.samplerate // 2)  # catch up at most 0.5 s at once
-        if due > 0:
-            self._feed(self.signal_gen.read(due))
+    def _read_capture(self) -> None:
+        out = self.capture.stdout
+        while True:
+            b = out.read1(1 << 16)
+            if not b:
+                break
+            self._feed(b)
+        code = self.capture.wait()
+        if not self.stopping:
+            self.log.emit(f"(capture stopped by itself, exit code {code})")
+        self._end_feed()
 
-    def _decoded(self) -> None:
-        evs = self.parser.feed(bytes(self.decoder.readAllStandardOutput()))
+    def _demo_loop(self, text: bytes) -> None:
+        gen = su.UartSignal(text, self.samplerate)
+        t0 = time.monotonic()
+        while not self._stop.is_set():
+            due = int((time.monotonic() - t0) * self.samplerate) - self.samples_in
+            due = min(due, self.samplerate // 2)   # catch up at most 0.5 s at once
+            if due > 0:
+                self._feed(gen.read(due))
+            self._stop.wait(0.02)
+        self._end_feed()
+
+    def _write_decoder(self) -> None:
+        """Feeds the decoder from a queue, so a slow decoder never holds up
+        the capture (it catches up from memory)."""
+        stdin = self.decoder.stdin
+        broken = False
+        while True:
+            data = self.queue.get()
+            if data is None:
+                break
+            if broken:
+                continue
+            try:
+                stdin.write(data)
+                stdin.flush()
+            except (BrokenPipeError, OSError, ValueError):
+                broken = True        # decoder died; keep draining the queue
+        try:
+            stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+
+    def _read_decoder(self) -> None:
+        parser = su.AnnotationParser()
+        out = self.decoder.stdout
+        while True:
+            b = out.read1(1 << 16)
+            if not b:
+                break
+            evs = parser.feed(b)
+            if evs:
+                self.events.emit(evs)
+        evs = parser.flush()
         if evs:
             self.events.emit(evs)
 
-    # -- stop
+    def _monitor(self) -> None:
+        code = self.decoder.wait()
+        self._reader.join()
+        # decoder gone: make sure the feeding side stops too
+        self._stop.set()
+        if self.capture and self.capture.poll() is None:
+            sigint(self.capture)
+            try:
+                self.capture.wait(5)
+            except subprocess.TimeoutExpired:
+                self.capture.kill()
+        self.log.emit(f"(decoder exited, code {code})")
+        extra = {}
+        if self.raw_path:
+            for t in self._threads:          # the raw file is closed by the feeder
+                if t is not threading.current_thread():
+                    t.join(5)
+            if self.raw_path.exists() and self.raw_path.stat().st_size:
+                sr = self.raw_path.with_suffix(".sr")
+                name = "D0" if self.source == SRC_DEMO else self.cfg.channel
+                cmd = su.to_sr_cmd(self.raw_path, self.samplerate, sr, name)
+                self.log.emit(f"$ {su.shell_join(cmd)}")
+                r = subprocess.run(cmd, capture_output=True)
+                if r.returncode == 0 and sr.exists():
+                    self.raw_path.unlink(missing_ok=True)
+                    self.log.emit(f"(saved raw capture: {sr})")
+                    extra["sr_path"] = str(sr)
+                else:
+                    self.log.emit(f"(could not convert; raw samples kept in {self.raw_path})")
+        self._finish(**extra)
+
+    # -- stop (GUI thread)
     def stop(self) -> None:
         if self.stopping or self._done:
             return
         self.stopping = True
-        if self.timer:
-            self.timer.stop()
-            self._close_feed()
-        elif self.feeder:
-            sigint(self.feeder)          # -> _feeder_finished closes the pipe
-        elif self.decoder:
+        if self.source == SRC_DEMO:
+            self._stop.set()                 # feeder ends -> decoder drains -> exits
+        elif self.source == SRC_DEVICE:
+            sigint(self.capture)             # same, once the capture has flushed
+        else:
             sigint(self.decoder)
         QTimer.singleShot(5000, self._force_kill)
 
     def _force_kill(self) -> None:
-        for p in (self.feeder, self.decoder):
-            if p and p.state() != QProcess.NotRunning:
+        for p in (self.capture, self.decoder):
+            if p and p.poll() is None:
                 self.log.emit("(sigrok-cli did not stop on SIGINT; killing it)")
                 p.kill()
-
-    def _close_feed(self) -> None:
-        if self.raw_file:
-            self.raw_file.close()
-            self.raw_file = None
-        if self.decoder and self.decoder.state() == QProcess.Running:
-            self.decoder.closeWriteChannel()   # decoder drains, then exits
-
-    def _feeder_finished(self, code: int, status) -> None:
-        if not self.stopping:
-            self.log.emit(f"(capture stopped by itself, exit code {code})")
-        self._close_feed()
-
-    def _proc_error(self, err) -> None:
-        if err == QProcess.FailedToStart:
-            self.errors.append("could not start sigrok-cli")
-            self.log.emit("could not start sigrok-cli: is it installed?")
-            self._finish()
-
-    def _decoder_finished(self, code: int, status) -> None:
-        evs = self.parser.flush()
-        if evs:
-            self.events.emit(evs)
-        if self.timer:
-            self.timer.stop()
-        if self.feeder and self.feeder.state() != QProcess.NotRunning:
-            sigint(self.feeder)
-        if self.raw_file:
-            self.raw_file.close()
-            self.raw_file = None
-        self.log.emit(f"(decoder exited, code {code})")
-        if self.raw_path and self.raw_path.exists() and self.raw_path.stat().st_size:
-            self._convert_raw()
-        else:
-            self._finish()
-
-    def _convert_raw(self) -> None:
-        sr = self.raw_path.with_suffix(".sr")
-        name = "D0" if self.source == SRC_DEMO else self.cfg.channel
-        conv = self._proc(su.to_sr_cmd(self.raw_path, self.samplerate, sr, name), "convert")
-
-        def done(code, _status):
-            if code == 0 and sr.exists():
-                self.raw_path.unlink(missing_ok=True)
-                self.log.emit(f"(saved raw capture: {sr})")
-                self._finish(sr_path=str(sr))
-            else:
-                self.log.emit(f"(could not convert; raw samples kept in {self.raw_path})")
-                self._finish()
-        conv.finished.connect(done)
-        conv.start()
 
     def _finish(self, **extra) -> None:
         if self._done:
@@ -428,6 +479,9 @@ class MainWindow(QMainWindow):
         self.job: Job | None = None
         self.pending: list[su.Event] = []
         self.all_events: list[su.Event] = []
+        self.event_starts: list[int] = []        # parallel to all_events, for lookups
+        self.raw = su.RawBuffer(cap=100_000_000)  # raw samples for the waveform
+        self.loader: Job | None = None
         self.rate_for_ts = 1
         self.devices: list[su.Device] = []
         self.last_sr: str | None = None
@@ -513,6 +567,12 @@ class MainWindow(QMainWindow):
         self.pv_act = action("PulseView", "Open the last saved capture in PulseView",
                              self.open_pulseview)
         self.pv_act.setEnabled(False)
+        tb.addSeparator()
+        self.wave_act = QAction("Waveform", self, checkable=True, checked=True)
+        self.wave_act.setToolTip("Show / hide the waveform (Ctrl+J)")
+        self.wave_act.setShortcut(QKeySequence("Ctrl+J"))
+        self.wave_act.toggled.connect(lambda on: self.wave.setVisible(on))
+        tb.addAction(self.wave_act)
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -699,9 +759,23 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.hexview, "Hex")
         self.tabs.addTab(self.siglog, "sigrok-cli")
 
+        self.wave = WaveformPane()
+        self.wave.panel.useBaud.connect(self._use_baud)
+        self.wave.panel.applyDetect.connect(self._apply_detect)
+        self.wave.panel.detectRequested.connect(self._wave_detect)
+        self.vsplit = QSplitter(Qt.Vertical)
+        self.vsplit.addWidget(self.tabs)
+        self.vsplit.addWidget(self.wave)
+        self.vsplit.setCollapsible(0, False)
+        self.vsplit.setStretchFactor(0, 3)
+        self.vsplit.setStretchFactor(1, 2)
+        self.vsplit.setSizes([380, 400])
+        for view in (self.console, self.hexview):
+            view.viewport().installEventFilter(self)
+
         self.splitter = QSplitter(Qt.Horizontal)
         self.splitter.addWidget(self.sidebar_scroll)
-        self.splitter.addWidget(self.tabs)
+        self.splitter.addWidget(self.vsplit)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setCollapsible(1, False)
@@ -798,6 +872,7 @@ class MainWindow(QMainWindow):
         self.record_raw.setChecked(s.value("record_raw", False, type=bool))
         self.detect_secs.setValue(int(s.value("detect_secs", 5)))
         self.sidebar_act.setChecked(s.value("sidebar", True, type=bool))
+        self.wave_act.setChecked(s.value("waveform", True, type=bool))
         self._set_font_size(int(s.value("font_size", fixed_font().pointSize())))
         geo = s.value("geometry")
         if geo is not None:
@@ -807,6 +882,9 @@ class MainWindow(QMainWindow):
         split = s.value("splitter")
         if split is not None:
             self.splitter.restoreState(split)
+        vsplit = s.value("vsplit")
+        if vsplit is not None:
+            self.vsplit.restoreState(vsplit)
 
     def _save_settings(self) -> None:
         s = self.settings
@@ -828,6 +906,8 @@ class MainWindow(QMainWindow):
             ("record_raw", self.record_raw.isChecked()),
             ("detect_secs", self.detect_secs.value()),
             ("sidebar", self.sidebar_act.isChecked()),
+            ("waveform", self.wave_act.isChecked()),
+            ("vsplit", self.vsplit.saveState()),
             ("font_size", self.font_size),
             ("file_path", self.file_path),
             ("demo_path", self.demo_path),
@@ -1064,8 +1144,16 @@ class MainWindow(QMainWindow):
             self.log_file = open(log_path, "ab")
             self._log(f"(logging decoded bytes to {log_path})")
 
+        self.raw.clear()
+        chan_label = "D0 (demo)" if src == SRC_DEMO else cfg.channel
+        self.wave.set_source(self.raw, rate, self.all_events, self.event_starts, cfg, chan_label)
+        self.wave.follow.setChecked(src != SRC_FILE)
+        if src == SRC_FILE:
+            self._load_file_samples(path, cfg.channel, rate)
         self.session = Session(src, cfg, rate, driver=driver, path=path,
-                               raw_path=raw_path, parent=self)
+                               raw_path=raw_path,
+                               raw_buffer=None if src == SRC_FILE else self.raw,
+                               parent=self)
         self.session.events.connect(self._on_events)
         self.session.log.connect(self._log)
         self.session.finished.connect(self._on_finished)
@@ -1123,7 +1211,8 @@ class MainWindow(QMainWindow):
 
     def clear(self) -> None:
         self.pending.clear()
-        self.all_events.clear()
+        self.all_events.clear()        # in place: the waveform holds these lists
+        self.event_starts.clear()
         self.console.clear()
         self.hexview.clear()
         self.asm = su.TextAssembler(self._ts_mode(), self.show_err.isChecked())
@@ -1165,6 +1254,7 @@ class MainWindow(QMainWindow):
         hbar.setValue(hpos)             # stay where the user was sideways
 
     def _render_pending(self) -> None:
+        self._wave_tick()
         if not self.pending:
             if self.got_new:      # line went quiet: show the partial hex row
                 rows = self.hexer.flush()
@@ -1175,6 +1265,7 @@ class MainWindow(QMainWindow):
             return
         evs, self.pending = self.pending, []
         self.all_events.extend(evs)
+        self.event_starts.extend(e.start for e in evs)
         self.got_new = True
         rate = self.rate_for_ts
         text, rows = [], []
@@ -1190,6 +1281,104 @@ class MainWindow(QMainWindow):
             self._append(self.hexview, ("\n" if not self.hexview.document().isEmpty()
                                         else "") + "\n".join(rows))
         self._check_errors()
+
+    # ------------------------------------------------------- waveform
+    def _wave_tick(self) -> None:
+        if not self.wave.isVisible():
+            return
+        if self.session and self.wave.follow.isChecked():
+            self.wave.view.follow_end()
+        elif self.pending or self.got_new or (self.loader and self.loader.isRunning()):
+            self.wave.view.update()
+
+    def _load_file_samples(self, path: str, channel: str, rate: int) -> None:
+        """Read a capture's raw samples into the waveform buffer (in the
+        background; decoding runs at the same time)."""
+        is_bin = path.lower().endswith((".bin", ".raw"))
+        cap = self.raw.cap
+
+        def work():
+            data = su.read_file_samples(path, channel, rate if is_bin else None,
+                                        max_samples=cap)
+            for i in range(0, len(data), 1 << 22):
+                self.raw.append(data[i:i + (1 << 22)])
+            return len(data)
+
+        def done(n):
+            note = " (first part only)" if n >= cap else ""
+            self._log(f"(waveform: {n:,} samples loaded{note})")
+            self.wave.view.fit()
+
+        self.loader = Job(work, self)
+        self.loader.result.connect(done)
+        self.loader.failed.connect(lambda e: self._log(f"waveform: could not read samples: {e}"))
+        self.loader.start()
+
+    def eventFilter(self, obj, ev) -> bool:
+        """Click a console or hex line: show that moment in the waveform."""
+        if ev.type() == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
+            for view, starts in ((self.console, self.asm.block_starts),
+                                 (self.hexview, self.hexer.row_starts)):
+                if obj is view.viewport() and not view.textCursor().hasSelection():
+                    block = view.cursorForPosition(ev.pos()).blockNumber()
+                    offset = max(0, len(starts) - view.document().blockCount())
+                    i = block + offset
+                    if 0 <= i < len(starts):
+                        self.show_in_waveform(starts[i], self._line_end(starts, i))
+        return super().eventFilter(obj, ev)
+
+    def _line_end(self, starts: list[int], i: int) -> int | None:
+        """Last sample of the last byte before line i + 1 starts."""
+        if i + 1 >= len(starts):
+            return None
+        j = bisect.bisect_left(self.event_starts, starts[i + 1]) - 1
+        return self.all_events[j].end if j >= 0 else None
+
+    def show_in_waveform(self, sample: int, until: int | None = None) -> None:
+        """Show the line that starts at `sample` (up to `until`, the next
+        line's start) in the waveform, with a marker at its start."""
+        if not self.wave_act.isChecked():
+            self.wave_act.setChecked(True)
+        v = self.wave.view
+        self.wave.follow.setChecked(False)
+        v.mark = float(sample)
+        bit = self.wave.bit_samples or 10
+        if until is None or until <= sample:
+            until = sample + bit * 120
+        # the whole line, but at least ~3 and at most ~60 bytes of it
+        until = min(max(until + bit * 2, sample + bit * 30), sample + bit * 600)
+        v.show_range(sample - bit * 3, until)
+
+    def _use_baud(self, baud: int) -> None:
+        self.baud.setCurrentText(str(baud))
+        later = " (takes effect at the next Start)" if self.session else ""
+        self.statusBar().showMessage(f"Baud rate set to {baud}{later}")
+
+    def _apply_detect(self, baud: int, invert: bool) -> None:
+        self.baud.setCurrentText(str(baud))
+        self.invert.setChecked(invert)
+        later = " (takes effect at the next Start)" if self.session else ""
+        self.statusBar().showMessage(f"Applied {baud} baud, "
+                                     f"{'inverted' if invert else 'normal'}{later}")
+
+    def _wave_detect(self, scope: str) -> None:
+        v = self.wave.view
+        if not v.has_data():
+            self.wave.panel.show_detect(None, "No samples to analyse yet.")
+            return
+        if scope == "visible":
+            samples = self.wave.visible_samples()
+        else:
+            samples = self.raw.get(self.raw.start, self.raw.start + 20_000_000)
+        rate = v.rate
+        self.wave.panel.set_busy(True)
+        job = Job(lambda: su.detect(samples, rate), self)
+        job.result.connect(lambda res: (self.wave.panel.show_detect(res),
+                                        [self._log(f"waveform detect: {l}")
+                                         for l in res.summary().splitlines()]))
+        job.failed.connect(lambda e: self.wave.panel.show_detect(None, e))
+        job.start()
+        self._wave_job = job
 
     def _rerender(self, *_):
         """Rebuild the console from the stored events (timestamps toggled)."""
