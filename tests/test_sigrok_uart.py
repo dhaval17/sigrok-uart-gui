@@ -80,6 +80,12 @@ class Text(unittest.TestCase):
         out = self.render(b"ab\r\ncd\r\n", timestamps=True)
         self.assertEqual(out, "[    0.000000] ab\n[    0.000400] cd\n")
 
+    def test_delta_timestamps(self):
+        out = self.render(b"ab\ncd\nef\n", timestamps="delta")
+        self.assertEqual(out, "[   +0.000000] ab\n[   +0.000300] cd\n[   +0.000300] ef\n")
+        with self.assertRaises(ValueError):
+            su.TextAssembler("sometimes")
+
     def test_ansi_and_control(self):
         out = self.render(b"\x1b[1;32mOK\x1b[0m\x07!", timestamps=False)
         self.assertEqual(out, "OK\u00b7!")

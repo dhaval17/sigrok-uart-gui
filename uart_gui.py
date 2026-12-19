@@ -23,13 +23,14 @@ from pathlib import Path
 from PyQt5.QtCore import (QObject, QProcess, QSettings, QThread, QTimer, Qt,
                           pyqtSignal)
 from PyQt5.QtGui import (QColor, QFont, QFontDatabase, QFontInfo, QIntValidator,
-                         QKeySequence, QSyntaxHighlighter, QTextCharFormat,
-                         QTextCursor, QTextDocument)
+                         QKeySequence, QPalette, QSyntaxHighlighter,
+                         QTextCharFormat, QTextCursor, QTextDocument)
 from PyQt5.QtWidgets import (QAction, QApplication, QCheckBox, QComboBox,
-                             QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+                             QFileDialog, QFormLayout, QFrame, QHBoxLayout,
                              QLabel, QLineEdit, QMainWindow, QMessageBox,
-                             QPlainTextEdit, QPushButton, QShortcut,
-                             QSpinBox, QTabWidget, QToolButton, QVBoxLayout,
+                             QPlainTextEdit, QPushButton, QScrollArea,
+                             QShortcut, QSizePolicy, QSpinBox, QSplitter,
+                             QTabWidget, QToolBar, QToolButton, QVBoxLayout,
                              QWidget)
 
 import sigrok_uart as su
@@ -40,8 +41,100 @@ DEFAULT_DEMO_TEXT = APP_DIR / "examples" / "boot-log.txt"
 
 SRC_DEVICE, SRC_FILE, SRC_DEMO = "Logic analyzer", "Capture file", "Demo replay"
 
-CONSOLE_STYLE = ("QPlainTextEdit { background: #1b1d23; color: #d7dae0; "
-                 "selection-background-color: #3d4b6b; border: none; }")
+# Dark theme -----------------------------------------------------------------
+C = dict(window="#1e2027", panel="#23262e", base="#16181d", button="#2c3039",
+         border="#343843", text="#d7dae0", muted="#8b919c", accent="#4c8dff",
+         green="#2f8f57", red="#c0453f", amber="#e0a43a")
+
+STYLE = """
+QWidget { color: %(text)s; }
+QMainWindow, QDialog, QMessageBox { background: %(window)s; }
+QToolBar#mainToolbar { background: %(panel)s; border: none;
+    border-bottom: 1px solid %(border)s; padding: 5px 8px; spacing: 6px; }
+QToolBar QToolButton { padding: 5px 10px; border-radius: 5px; }
+QToolBar QToolButton:hover { background: #343844; }
+QToolBar QToolButton:checked { background: #30343e; }
+QToolBar QToolButton:disabled { color: #5c616b; }
+QToolButton#startButton { background: %(green)s; color: white; font-weight: bold;
+    padding: 5px 18px; min-width: 70px; }
+QToolButton#startButton:hover { background: #37a465; }
+QToolButton#startButton[running="true"] { background: %(red)s; }
+QToolButton#startButton[running="true"]:hover { background: #d4544d; }
+QToolButton#startButton:disabled { background: #3a3f4a; color: #8b919c; }
+QLabel#statePill { border-radius: 10px; padding: 3px 10px; font-weight: bold;
+    font-size: 11px; background: #30343e; color: %(muted)s; }
+QLabel#statePill[state="live"] { background: #1f4d33; color: #7ee2a8; }
+QLabel#statePill[state="busy"] { background: #4d3d1f; color: %(amber)s; }
+QLabel#warnBanner { background: #3d3220; color: #f3c46b; font-weight: bold;
+    padding: 6px 12px; border-bottom: 1px solid #5a4a2a; }
+QScrollArea#sidebarScroll, QWidget#sidebar { background: %(panel)s; }
+QLabel#sectionTitle { color: %(muted)s; font-weight: bold; font-size: 11px;
+    padding-top: 12px; padding-bottom: 2px; }
+QComboBox, QLineEdit, QSpinBox { background: %(base)s; border: 1px solid %(border)s;
+    border-radius: 4px; padding: 3px 6px; selection-background-color: %(accent)s; }
+QComboBox:focus, QLineEdit:focus, QSpinBox:focus { border-color: %(accent)s; }
+QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled { color: #6b707a; }
+QComboBox QAbstractItemView { background: %(base)s; border: 1px solid %(border)s;
+    selection-background-color: #2f3a52; }
+QPushButton, QToolButton { background: %(button)s; border: 1px solid %(border)s;
+    border-radius: 5px; padding: 4px 10px; }
+QToolBar QToolButton { background: transparent; border: none; }
+QPushButton:hover, QToolButton:hover { background: #353a45; }
+QPushButton:pressed { background: #2a2e37; }
+QPushButton:disabled, QToolButton:disabled { color: #5c616b; }
+QCheckBox { spacing: 7px; }
+QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #555b68;
+    border-radius: 3px; background: %(base)s; }
+QCheckBox::indicator:hover { border-color: %(accent)s; }
+QCheckBox::indicator:checked { background: %(accent)s; border-color: %(accent)s;
+    image: url(CHECK_SVG); }
+QCheckBox::indicator:disabled { background: #2a2d35; border-color: #3a3f4a; }
+QCheckBox::indicator:checked:disabled { background: #3b4a6b; }
+QCheckBox:disabled { color: #6b707a; }
+QTabWidget::pane { border: none; }
+QTabBar { background: %(window)s; }
+QTabBar::tab { background: transparent; color: %(muted)s; padding: 7px 16px;
+    border: none; border-bottom: 2px solid transparent; }
+QTabBar::tab:selected { color: %(text)s; border-bottom-color: %(accent)s; }
+QTabBar::tab:hover { color: %(text)s; }
+QPlainTextEdit#console { background: %(base)s; color: %(text)s; border: none;
+    selection-background-color: #3d4b6b; }
+QWidget#findBar { background: %(panel)s; border-top: 1px solid %(border)s; }
+QSplitter::handle { background: %(border)s; }
+QSplitter::handle:horizontal { width: 1px; }
+QStatusBar { background: %(panel)s; color: %(muted)s; border-top: 1px solid %(border)s; }
+QStatusBar QLabel { color: %(muted)s; padding: 0 6px; }
+QScrollBar:vertical { background: transparent; width: 11px; margin: 0; }
+QScrollBar:horizontal { background: transparent; height: 11px; margin: 0; }
+QScrollBar::handle { background: #3a3f4a; border-radius: 4px; margin: 2px; }
+QScrollBar::handle:hover { background: #4a505d; }
+QScrollBar::handle:vertical { min-height: 30px; }
+QScrollBar::handle:horizontal { min-width: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QToolTip { background: %(button)s; color: %(text)s; border: 1px solid %(border)s;
+    padding: 4px; }
+""" % C
+STYLE = STYLE.replace("CHECK_SVG", (APP_DIR / "assets" / "check.svg").as_posix())
+
+
+def apply_theme(app: QApplication) -> None:
+    app.setStyle("Fusion")
+    pal = QPalette()
+    for role, color in (
+        (QPalette.Window, C["window"]), (QPalette.WindowText, C["text"]),
+        (QPalette.Base, C["base"]), (QPalette.AlternateBase, C["panel"]),
+        (QPalette.Text, C["text"]), (QPalette.Button, C["button"]),
+        (QPalette.ButtonText, C["text"]), (QPalette.ToolTipBase, C["button"]),
+        (QPalette.ToolTipText, C["text"]), (QPalette.Highlight, C["accent"]),
+        (QPalette.HighlightedText, "#ffffff"), (QPalette.Link, C["accent"]),
+        (QPalette.PlaceholderText, "#6b707a"), (QPalette.BrightText, "#ffffff"),
+    ):
+        pal.setColor(role, QColor(color))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        pal.setColor(QPalette.Disabled, role, QColor("#5c616b"))
+    app.setPalette(pal)
+    app.setStyleSheet(STYLE)
 
 
 def fixed_font() -> QFont:
@@ -71,7 +164,7 @@ def fmt(color: str, bold: bool = False, background: str | None = None) -> QTextC
 
 class ConsoleHighlighter(QSyntaxHighlighter):
     RULES = [
-        (re.compile(r"^\[\s*\d+\.\d+\]"), fmt("#6b7280")),
+        (re.compile(r"^\[\s*\+?\d+\.\d+\]"), fmt("#6b7280")),
         (re.compile(r"(?i)\b(error|errors|fail|failed|failure|fatal|panic|abort(ed)?|"
                     r"exception|timeout|not found)\b"), fmt("#ff6b6b", True)),
         (re.compile(r"(?i)\b(warn|warning)\b"), fmt("#f5b041", True)),
@@ -324,6 +417,9 @@ class Job(QThread):
 # main window
 
 class MainWindow(QMainWindow):
+    TS_MODES = [("Since start", "abs"), ("Since previous line", "delta"), ("Off", "off")]
+    CAPTURE_EXTS = (".sr", ".vcd", ".bin", ".raw")
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("sigrok UART console")
@@ -338,11 +434,15 @@ class MainWindow(QMainWindow):
         self.log_file = None
         self.started_at = 0.0
         self.got_new = False
+        self._rate_mark = (0.0, 0)
+        self.byte_rate = 0.0
 
         self._build_ui()
         self._load_settings()
         self._source_changed()
         self.clear()
+        self._set_state("idle")
+        self.setAcceptDrops(True)
 
         self.render_timer = QTimer(self)
         self.render_timer.timeout.connect(self._render_pending)
@@ -358,43 +458,111 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.scan)
 
     # ---------------------------------------------------------------- UI
-    def _build_ui(self) -> None:
-        central = QWidget()
-        outer = QVBoxLayout(central)
-        outer.setContentsMargins(8, 8, 8, 4)
-        top = QHBoxLayout()
-        outer.addLayout(top)
+    @staticmethod
+    def _section(title: str) -> QLabel:
+        lab = QLabel(title.upper())
+        lab.setObjectName("sectionTitle")
+        return lab
 
-        # Source
-        g = QGroupBox("Source")
-        f = QFormLayout(g)
+    @staticmethod
+    def _form() -> QFormLayout:
+        f = QFormLayout()
+        f.setContentsMargins(0, 2, 0, 6)
+        f.setHorizontalSpacing(10)
+        f.setVerticalSpacing(6)
+        f.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        f.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        return f
+
+    def _build_ui(self) -> None:
+        # ---- toolbar
+        tb = QToolBar("Main")
+        tb.setObjectName("mainToolbar")
+        tb.setMovable(False)
+        tb.setFloatable(False)
+        tb.setContextMenuPolicy(Qt.PreventContextMenu)
+        self.addToolBar(Qt.TopToolBarArea, tb)
+
+        self.sidebar_act = QAction("☰", self, checkable=True, checked=True)
+        self.sidebar_act.setToolTip("Show / hide settings (Ctrl+B)")
+        self.sidebar_act.setShortcut(QKeySequence("Ctrl+B"))
+        self.sidebar_act.toggled.connect(lambda on: self.sidebar_scroll.setVisible(on))
+        tb.addAction(self.sidebar_act)
+
+        self.start_btn = QToolButton()
+        self.start_btn.setObjectName("startButton")
+        self.start_btn.setShortcut(QKeySequence("F5"))
+        self.start_btn.setToolTip("Start / stop (F5)")
+        self.start_btn.clicked.connect(self.toggle)
+        tb.addWidget(self.start_btn)
+        tb.addSeparator()
+
+        def action(text, tip, slot, key=None):
+            a = QAction(text, self)
+            a.setToolTip(tip)
+            a.triggered.connect(slot)
+            if key:
+                a.setShortcut(QKeySequence(key))
+            tb.addAction(a)
+            return a
+
+        action("Clear", "Clear the console (Ctrl+L)", self.clear, "Ctrl+L")
+        action("Save text…", "Save the console text (Ctrl+S)", self.save_text, QKeySequence.Save)
+        action("Open capture…", "Decode a saved .sr / .vcd / .bin capture (Ctrl+O)",
+               self.open_capture, QKeySequence.Open)
+        self.pv_act = action("PulseView", "Open the last saved capture in PulseView",
+                             self.open_pulseview)
+        self.pv_act.setEnabled(False)
+
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(spacer)
+        self.state_pill = QLabel()
+        self.state_pill.setObjectName("statePill")
+        tb.addWidget(self.state_pill)
+
+        # ---- sidebar
+        side = QWidget()
+        side.setObjectName("sidebar")
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(14, 6, 14, 12)
+        sv.setSpacing(2)
+
+        sv.addWidget(self._section("Source"))
+        f = self._form()
         self.source = QComboBox()
         self.source.addItems([SRC_DEVICE, SRC_FILE, SRC_DEMO])
         self.source.currentTextChanged.connect(self._source_changed)
         f.addRow("Read from", self.source)
 
         self.device = QComboBox()
-        self.device.setMinimumWidth(220)
+        self.device.setMinimumContentsLength(14)
+        self.device.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.device.currentIndexChanged.connect(self._device_changed)
         self.scan_btn = QToolButton(text="Scan")
+        self.scan_btn.setToolTip("Look for analyzers again")
         self.scan_btn.clicked.connect(self.scan)
         row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(self.device, 1)
         row.addWidget(self.scan_btn)
         self.device_label = QLabel("Analyzer")
-        f.addRow(self.device_label, row)
+        self.device_row = QWidget()
+        self.device_row.setLayout(row)
+        f.addRow(self.device_label, self.device_row)
 
         self.path = QLineEdit()
         self.path.editingFinished.connect(self._path_changed)
         browse = QToolButton(text="…")
+        browse.setToolTip("Browse")
         browse.clicked.connect(self._browse)
         row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(self.path, 1)
         row.addWidget(browse)
         self.path_label = QLabel("File")
         self.path_row = QWidget()
         self.path_row.setLayout(row)
-        row.setContentsMargins(0, 0, 0, 0)
         f.addRow(self.path_label, self.path_row)
 
         self.samplerate = QComboBox()
@@ -403,14 +571,14 @@ class MainWindow(QMainWindow):
         self.samplerate.setToolTip("At least 8x the baud rate: 1m is plenty for 115200.")
         self.samplerate_label = QLabel("Sample rate")
         f.addRow(self.samplerate_label, self.samplerate)
-
-        self.record_raw = QCheckBox("Save raw samples (.sr, opens in PulseView)")
+        self.record_raw = QCheckBox("Save raw samples (.sr)")
+        self.record_raw.setToolTip("Keep the raw signal while decoding, as a .sr file in "
+                                   "logs/ that PulseView can open")
         f.addRow("", self.record_raw)
-        top.addWidget(g, 3)
+        sv.addLayout(f)
 
-        # UART
-        g = QGroupBox("UART")
-        f = QFormLayout(g)
+        sv.addWidget(self._section("UART"))
+        f = self._form()
         self.channel = QComboBox()
         self.channel.setEditable(True)
         self.channel.addItems([f"D{i}" for i in range(8)])
@@ -421,6 +589,7 @@ class MainWindow(QMainWindow):
         self.baud.setValidator(QIntValidator(50, 50_000_000, self))
         f.addRow("Baud", self.baud)
         frame = QHBoxLayout()
+        frame.setSpacing(4)
         self.data_bits = QComboBox()
         self.data_bits.addItems(su.DATA_BITS)
         self.parity = QComboBox()
@@ -430,9 +599,11 @@ class MainWindow(QMainWindow):
         for w, tip in ((self.data_bits, "Data bits"), (self.parity, "Parity"),
                        (self.stop_bits, "Stop bits")):
             w.setToolTip(tip)
-            frame.addWidget(w)
+            frame.addWidget(w, 1)
         f.addRow("Frame", frame)
-        self.invert = QCheckBox("Inverted (line idles low)")
+        self.invert = QCheckBox("Inverted (idles low)")
+        self.invert.setToolTip("A normal TTL UART idles high. Tick this when the line idles "
+                               "near 0 V.")
         f.addRow("", self.invert)
         drow = QHBoxLayout()
         self.detect_btn = QPushButton("Auto-detect")
@@ -446,64 +617,66 @@ class MainWindow(QMainWindow):
         drow.addWidget(self.detect_btn, 1)
         drow.addWidget(self.detect_secs)
         f.addRow("", drow)
-        top.addWidget(g, 3)
+        sv.addLayout(f)
 
-        # Display
-        g = QGroupBox("Display")
-        v = QVBoxLayout(g)
-        self.show_ts = QCheckBox("Timestamps")
-        self.show_ts.toggled.connect(self._rerender)
-        self.show_err = QCheckBox("Show decode errors inline")
+        sv.addWidget(self._section("Display"))
+        f = self._form()
+        self.ts_mode = QComboBox()
+        for label, mode in self.TS_MODES:
+            self.ts_mode.addItem(label, mode)
+        self.ts_mode.setToolTip("'Since previous line' shows how long each step of a "
+                                "boot took")
+        self.ts_mode.currentIndexChanged.connect(self._rerender)
+        f.addRow("Timestamps", self.ts_mode)
+        self.show_err = QCheckBox("Decode errors inline")
+        self.show_err.setToolTip("Mark frame errors ⟨FE⟩, parity errors ⟨PE⟩ and breaks ⟨BRK⟩")
         self.show_err.toggled.connect(self._rerender)
+        self.wrap = QCheckBox("Wrap long lines")
+        self.wrap.toggled.connect(self._apply_wrap)
         self.autoscroll = QCheckBox("Auto-scroll")
         self.save_log = QCheckBox("Log text to logs/")
-        for w in (self.show_ts, self.show_err, self.autoscroll, self.save_log):
-            v.addWidget(w)
-        v.addStretch(1)
-        top.addWidget(g, 2)
+        for w in (self.show_err, self.wrap, self.autoscroll, self.save_log):
+            f.addRow("", w)
+        sv.addLayout(f)
+        sv.addStretch(1)
 
-        # buttons
-        bar = QHBoxLayout()
-        self.start_btn = QPushButton("Start")
-        self.start_btn.setMinimumWidth(110)
-        self.start_btn.setDefault(True)
-        self.start_btn.setShortcut(QKeySequence("F5"))
-        self.start_btn.setToolTip("Start / stop (F5)")
-        self.start_btn.clicked.connect(self.toggle)
-        clear = QPushButton("Clear")
-        clear.setShortcut(QKeySequence("Ctrl+L"))
-        clear.clicked.connect(self.clear)
-        save = QPushButton("Save text…")
-        save.clicked.connect(self.save_text)
-        self.pv_btn = QPushButton("Open in PulseView")
-        self.pv_btn.setEnabled(False)
-        self.pv_btn.clicked.connect(self.open_pulseview)
-        self.status_line = QLabel()
-        self.warn_label = QLabel()
-        self.warn_label.setStyleSheet("color: #c0392b; font-weight: bold;")
-        for w in (self.start_btn, clear, save, self.pv_btn):
-            bar.addWidget(w)
-        bar.addSpacing(12)
-        bar.addWidget(self.warn_label, 1)
-        outer.addLayout(bar)
+        self.sidebar_scroll = QScrollArea()
+        self.sidebar_scroll.setObjectName("sidebarScroll")
+        self.sidebar_scroll.setWidget(side)
+        self.sidebar_scroll.setWidgetResizable(True)
+        self.sidebar_scroll.setFrameShape(QFrame.NoFrame)
+        self.sidebar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # never narrower than the settings need (scrolling sideways is off)
+        self.sidebar_scroll.setMinimumWidth(side.minimumSizeHint().width() + 14)
 
-        # views
+        # ---- views
         self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
         self.console = self._text_view()
+        self.console.setPlaceholderText(
+            "Press Start (F5) to begin.\n\n"
+            "• Logic analyzer: wire GND to GND and D0 to the device's TX, then power "
+            "the device on.\n"
+            "• No hardware? Choose Demo replay, or drop a .sr capture here.")
         self.hexview = self._text_view()
-        self.siglog = QPlainTextEdit(readOnly=True)
-        self.siglog.setFont(fixed_font())
-        self.siglog.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.siglog = self._text_view()
         self.hl = ConsoleHighlighter(self.console.document())
         self.hex_hl = ConsoleHighlighter(self.hexview.document(), hex_mode=True)
 
         console_page = QWidget()
         cv = QVBoxLayout(console_page)
         cv.setContentsMargins(0, 0, 0, 0)
-        cv.setSpacing(2)
+        cv.setSpacing(0)
+        self.warn_label = QLabel()
+        self.warn_label.setObjectName("warnBanner")
+        self.warn_label.setWordWrap(True)
+        self.warn_label.hide()
+        cv.addWidget(self.warn_label)
         cv.addWidget(self.console, 1)
-        find = QHBoxLayout()
-        find.setContentsMargins(4, 0, 4, 2)
+        findbar = QWidget()
+        findbar.setObjectName("findBar")
+        find = QHBoxLayout(findbar)
+        find.setContentsMargins(8, 4, 8, 4)
         self.find_edit = QLineEdit(placeholderText="Find (Ctrl+F)")
         self.find_edit.setClearButtonEnabled(True)
         self.find_edit.textChanged.connect(self._search_changed)
@@ -515,17 +688,27 @@ class MainWindow(QMainWindow):
         next_b.setToolTip("Next (F3)")
         next_b.clicked.connect(lambda: self.find(False))
         self.find_count = QLabel()
+        self.find_count.setMinimumWidth(70)
         find.addWidget(self.find_edit, 1)
         find.addWidget(prev_b)
         find.addWidget(next_b)
         find.addWidget(self.find_count)
-        cv.addLayout(find)
+        cv.addWidget(findbar)
 
         self.tabs.addTab(console_page, "Console")
         self.tabs.addTab(self.hexview, "Hex")
         self.tabs.addTab(self.siglog, "sigrok-cli")
-        outer.addWidget(self.tabs, 1)
-        self.setCentralWidget(central)
+
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.addWidget(self.sidebar_scroll)
+        self.splitter.addWidget(self.tabs)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setCollapsible(1, False)
+        self.splitter.setSizes([340, 900])
+        self.setCentralWidget(self.splitter)
+
+        self.status_line = QLabel()
         self.statusBar().addPermanentWidget(self.status_line)
 
         QShortcut(QKeySequence.Find, self, lambda: (self.tabs.setCurrentIndex(0),
@@ -533,7 +716,10 @@ class MainWindow(QMainWindow):
                                                      self.find_edit.selectAll()))
         QShortcut(QKeySequence("F3"), self, lambda: self.find(False))
         QShortcut(QKeySequence("Shift+F3"), self, lambda: self.find(True))
-        QShortcut(QKeySequence.Save, self, self.save_text)
+        QShortcut(QKeySequence.ZoomIn, self, lambda: self._zoom(1))
+        QShortcut(QKeySequence("Ctrl+="), self, lambda: self._zoom(1))
+        QShortcut(QKeySequence.ZoomOut, self, lambda: self._zoom(-1))
+        QShortcut(QKeySequence("Ctrl+0"), self, lambda: self._zoom(0))
 
         self.status_timer = QTimer(self)
         self.status_timer.timeout.connect(self._update_status)
@@ -541,16 +727,60 @@ class MainWindow(QMainWindow):
 
     def _text_view(self) -> QPlainTextEdit:
         v = QPlainTextEdit(readOnly=True)
+        v.setObjectName("console")
         v.setFont(fixed_font())
-        v.setStyleSheet(CONSOLE_STYLE)
+        v.setFrameShape(QFrame.NoFrame)
         v.setMaximumBlockCount(500_000)
         v.setUndoRedoEnabled(False)
         v.setLineWrapMode(QPlainTextEdit.NoWrap)
         return v
 
+    def _views(self) -> tuple[QPlainTextEdit, ...]:
+        return (self.console, self.hexview, self.siglog)
+
+    def _ts_mode(self) -> str:
+        return self.ts_mode.currentData() or "abs"
+
+    def _apply_wrap(self, on: bool) -> None:
+        mode = QPlainTextEdit.WidgetWidth if on else QPlainTextEdit.NoWrap
+        self.console.setLineWrapMode(mode)
+        self.siglog.setLineWrapMode(mode)
+
+    def _zoom(self, step: int) -> None:
+        size = self.font_size + step if step else fixed_font().pointSize()
+        self._set_font_size(size)
+
+    def _set_font_size(self, size: int) -> None:
+        self.font_size = max(6, min(int(size), 40))
+        for v in self._views():
+            f = v.font()
+            f.setPointSize(self.font_size)
+            v.setFont(f)
+
+    def _set_state(self, state: str) -> None:
+        """idle / running / stopping / detecting: toolbar button and pill."""
+        text = {"idle": "▶  Start", "running": "■  Stop", "stopping": "Stopping…",
+                "detecting": "▶  Start"}[state]
+        self.start_btn.setText(text)
+        self.start_btn.setEnabled(state in ("idle", "running"))
+        self.start_btn.setProperty("running", state in ("running", "stopping"))
+        self.start_btn.style().unpolish(self.start_btn)
+        self.start_btn.style().polish(self.start_btn)
+        live = {SRC_DEVICE: "CAPTURING", SRC_FILE: "DECODING", SRC_DEMO: "DEMO"}
+        pill = {"idle": ("IDLE", "idle"),
+                "running": (live.get(self.source.currentText(), "RUNNING"), "live"),
+                "stopping": ("STOPPING", "busy"),
+                "detecting": ("DETECTING", "busy")}[state]
+        self.state_pill.setText("●  " + pill[0])
+        self.state_pill.setProperty("state", pill[1])
+        self.state_pill.style().unpolish(self.state_pill)
+        self.state_pill.style().polish(self.state_pill)
+
     # ---------------------------------------------------------- settings
     def _load_settings(self) -> None:
         s = self.settings
+        self.file_path = s.value("file_path", "")      # before source: its signal uses them
+        self.demo_path = s.value("demo_path", str(DEFAULT_DEMO_TEXT))
         self.source.setCurrentText(s.value("source", SRC_DEVICE))
         self.samplerate.setCurrentText(s.value("samplerate", "1m"))
         self.channel.setCurrentText(s.value("channel", "D0"))
@@ -559,19 +789,24 @@ class MainWindow(QMainWindow):
         self.data_bits.setCurrentText(s.value("data_bits", "8"))
         self.parity.setCurrentText(s.value("parity", "none"))
         self.stop_bits.setCurrentText(s.value("stop_bits", "1.0"))
-        self.show_ts.setChecked(s.value("timestamps", True, type=bool))
+        i = self.ts_mode.findData(s.value("ts_mode", "abs"))
+        self.ts_mode.setCurrentIndex(max(i, 0))
         self.show_err.setChecked(s.value("inline_errors", True, type=bool))
+        self.wrap.setChecked(s.value("wrap", False, type=bool))
         self.autoscroll.setChecked(s.value("autoscroll", True, type=bool))
         self.save_log.setChecked(s.value("save_log", True, type=bool))
         self.record_raw.setChecked(s.value("record_raw", False, type=bool))
         self.detect_secs.setValue(int(s.value("detect_secs", 5)))
-        self.file_path = s.value("file_path", "")
-        self.demo_path = s.value("demo_path", str(DEFAULT_DEMO_TEXT))
+        self.sidebar_act.setChecked(s.value("sidebar", True, type=bool))
+        self._set_font_size(int(s.value("font_size", fixed_font().pointSize())))
         geo = s.value("geometry")
         if geo is not None:
             self.restoreGeometry(geo)
         else:
-            self.resize(1150, 780)
+            self.resize(1200, 760)
+        split = s.value("splitter")
+        if split is not None:
+            self.splitter.restoreState(split)
 
     def _save_settings(self) -> None:
         s = self.settings
@@ -585,15 +820,19 @@ class MainWindow(QMainWindow):
             ("data_bits", self.data_bits.currentText()),
             ("parity", self.parity.currentText()),
             ("stop_bits", self.stop_bits.currentText()),
-            ("timestamps", self.show_ts.isChecked()),
+            ("ts_mode", self._ts_mode()),
             ("inline_errors", self.show_err.isChecked()),
+            ("wrap", self.wrap.isChecked()),
             ("autoscroll", self.autoscroll.isChecked()),
             ("save_log", self.save_log.isChecked()),
             ("record_raw", self.record_raw.isChecked()),
             ("detect_secs", self.detect_secs.value()),
+            ("sidebar", self.sidebar_act.isChecked()),
+            ("font_size", self.font_size),
             ("file_path", self.file_path),
             ("demo_path", self.demo_path),
             ("geometry", self.saveGeometry()),
+            ("splitter", self.splitter.saveState()),
         ):
             s.setValue(key, val)
 
@@ -602,6 +841,47 @@ class MainWindow(QMainWindow):
             self.session.stop()
         self._save_settings()
         super().closeEvent(e)
+
+    # ---------------------------------------------------- drag and drop
+    def _dropped_path(self, e) -> str | None:
+        urls = e.mimeData().urls() if e.mimeData().hasUrls() else []
+        if len(urls) == 1 and urls[0].isLocalFile():
+            p = urls[0].toLocalFile()
+            if p.lower().endswith(self.CAPTURE_EXTS + (".txt", ".log")):
+                return p
+        return None
+
+    def dragEnterEvent(self, e) -> None:
+        if not self.session and self._dropped_path(e):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e) -> None:
+        p = self._dropped_path(e)
+        if p and not self.session:
+            e.acceptProposedAction()
+            if p.lower().endswith(self.CAPTURE_EXTS):
+                self.load_capture(p)
+            else:   # a text file: replay it as a demo signal
+                self.source.setCurrentText(SRC_DEMO)
+                self.path.setText(p)
+                self._remember_path()
+                self.statusBar().showMessage(f"Demo replay will use {Path(p).name}: press Start")
+
+    def open_capture(self) -> None:
+        if self.session:
+            return
+        fn, _ = QFileDialog.getOpenFileName(
+            self, "Open capture", self.file_path or str(LOG_DIR),
+            "Captures (*.sr *.vcd *.bin *.raw);;All files (*)")
+        if fn:
+            self.load_capture(fn)
+
+    def load_capture(self, path: str) -> None:
+        """Switch to the Capture file source and decode `path` right away."""
+        self.source.setCurrentText(SRC_FILE)
+        self.path.setText(path)
+        self._path_changed()
+        self.start()
 
     # ------------------------------------------------------ source panel
     def _remember_path(self) -> None:
@@ -616,11 +896,11 @@ class MainWindow(QMainWindow):
         src = self.source.currentText()
         self._shown_source = src
         dev, fil, demo = src == SRC_DEVICE, src == SRC_FILE, src == SRC_DEMO
-        for w in (self.device, self.scan_btn, self.device_label):
+        for w in (self.device_row, self.device_label):
             w.setVisible(dev)
         for w in (self.path_row, self.path_label):
             w.setVisible(not dev)
-        self.path_label.setText("Capture" if fil else "Text to replay")
+        self.path_label.setText("Capture" if fil else "Text file")
         self.path.setPlaceholderText(".sr, .vcd or raw .bin capture" if fil
                                      else "any text file")
         self.path.setText(self.file_path if fil else self.demo_path if demo else "")
@@ -722,8 +1002,7 @@ class MainWindow(QMainWindow):
 
     def toggle(self) -> None:
         if self.session:
-            self.start_btn.setEnabled(False)
-            self.start_btn.setText("Stopping…")
+            self._set_state("stopping")
             self.session.stop()
         else:
             self.start()
@@ -791,16 +1070,18 @@ class MainWindow(QMainWindow):
         self.session.log.connect(self._log)
         self.session.finished.connect(self._on_finished)
         self.started_at = time.monotonic()
+        self._rate_mark = (time.monotonic(), 0)
+        self.byte_rate = 0.0
         self.session.start()
-        self.start_btn.setText("Stop")
         self._set_running(True)
+        self._set_state("running")
         what = {SRC_DEVICE: "Capturing from the analyzer — power the box on now",
                 SRC_FILE: f"Decoding {Path(path).name}",
                 SRC_DEMO: "Replaying the demo signal"}[src]
         self.statusBar().showMessage(what)
 
     def _set_running(self, running: bool) -> None:
-        for w in (self.source, self.device, self.scan_btn, self.path_row,
+        for w in (self.source, self.device_row, self.path_row,
                   self.samplerate, self.record_raw, self.channel, self.baud,
                   self.data_bits, self.parity, self.stop_bits, self.invert,
                   self.detect_btn):
@@ -810,21 +1091,24 @@ class MainWindow(QMainWindow):
 
     def _on_finished(self, info: dict) -> None:
         self._render_pending()
-        for row in self.hexer.flush():
-            self.hexview.appendPlainText(row)
+        rows = self.hexer.flush()
+        if rows:
+            self._append(self.hexview, ("\n" if not self.hexview.document().isEmpty()
+                                        else "") + "\n".join(rows))
         if self.log_file:
             self.log_file.close()
             self.log_file = None
         self.session.deleteLater()
         self.session = None
-        self.start_btn.setEnabled(True)
-        self.start_btn.setText("Start")
         self._set_running(False)
+        self._set_state("idle")
         if info.get("sr_path"):
             self.last_sr = info["sr_path"]
-        self.pv_btn.setEnabled(bool(self.last_sr and shutil.which("pulseview")))
-        self.pv_btn.setToolTip(self.last_sr or "" if shutil.which("pulseview")
-                               else "PulseView is not installed (./install.sh --gui)")
+        have_pv = bool(shutil.which("pulseview"))
+        self.pv_act.setEnabled(bool(self.last_sr and have_pv))
+        self.pv_act.setToolTip(f"Open {self.last_sr} in PulseView" if have_pv and self.last_sr
+                               else "Open the last saved capture in PulseView" if have_pv
+                               else "PulseView is not installed (./install.sh --pulseview)")
         msg = "Stopped" if info.get("user_stop") else "Finished"
         if info.get("errors") and not self.stats["data"]:
             msg += " — sigrok-cli said: " + info["errors"][-1]
@@ -842,10 +1126,10 @@ class MainWindow(QMainWindow):
         self.all_events.clear()
         self.console.clear()
         self.hexview.clear()
-        self.asm = su.TextAssembler(self.show_ts.isChecked(), self.show_err.isChecked())
+        self.asm = su.TextAssembler(self._ts_mode(), self.show_err.isChecked())
         self.hexer = su.HexDumper(gap_samples=getattr(self, "bit_samples", 9) * 30)
         self._reset_stats()
-        self.warn_label.clear()
+        self._set_warning("")
         self._update_status()
 
     def _on_events(self, evs: list) -> None:
@@ -856,14 +1140,29 @@ class MainWindow(QMainWindow):
                 self.log_file.write(data)
                 self.log_file.flush()
 
+    @staticmethod
+    def _park_cursor(view: QPlainTextEdit) -> None:
+        """Put the view's own cursor at the start of the last line. Qt scrolls
+        to that cursor when the view is shown or resized; left at the end of a
+        long line it would scroll the timestamps out of sight."""
+        if view.textCursor().hasSelection():
+            return                      # don't lose what the user selected
+        c = QTextCursor(view.document())
+        c.movePosition(QTextCursor.End)
+        c.movePosition(QTextCursor.StartOfBlock)
+        view.setTextCursor(c)
+
     def _append(self, view: QPlainTextEdit, text: str) -> None:
-        sb = view.verticalScrollBar()
-        at_bottom = sb.value() >= sb.maximum() - 4
+        vbar, hbar = view.verticalScrollBar(), view.horizontalScrollBar()
+        at_bottom = vbar.value() >= vbar.maximum() - 4
+        vpos, hpos = vbar.value(), hbar.value()
         cur = QTextCursor(view.document())
         cur.movePosition(QTextCursor.End)
         cur.insertText(text)
-        if self.autoscroll.isChecked() and at_bottom:
-            sb.setValue(sb.maximum())
+        self._park_cursor(view)
+        follow = self.autoscroll.isChecked() and at_bottom
+        vbar.setValue(vbar.maximum() if follow else vpos)
+        hbar.setValue(hpos)             # stay where the user was sideways
 
     def _render_pending(self) -> None:
         if not self.pending:
@@ -896,10 +1195,11 @@ class MainWindow(QMainWindow):
         """Rebuild the console from the stored events (timestamps toggled)."""
         if not hasattr(self, "asm"):
             return
-        self.asm = su.TextAssembler(self.show_ts.isChecked(), self.show_err.isChecked())
+        self.asm = su.TextAssembler(self._ts_mode(), self.show_err.isChecked())
         rate = self.rate_for_ts
         text = "".join(self.asm.feed(e, e.start / rate) for e in self.all_events)
         self.console.setPlainText(text)
+        self._park_cursor(self.console)
         if self.autoscroll.isChecked():
             self.console.verticalScrollBar().setValue(self.console.verticalScrollBar().maximum())
 
@@ -907,10 +1207,15 @@ class MainWindow(QMainWindow):
         n = self.stats["data"]
         bad = self.stats["frame_error"] + self.stats["parity_error"]
         if n + bad >= 40 and bad > 0.05 * (n + bad):
-            self.warn_label.setText(f"{bad / (n + bad):.0%} of frames have errors: "
+            self._set_warning(f"⚠  {bad / (n + bad):.0%} of frames have errors: "
                                     "wrong baud rate or polarity? Try Auto-detect.")
         else:
-            self.warn_label.clear()
+            self._set_warning("")
+
+    def _set_warning(self, text: str) -> None:
+        if text != self.warn_label.text():
+            self.warn_label.setText(text)
+            self.warn_label.setVisible(bool(text))
 
     def _update_status(self) -> None:
         s = self.stats
@@ -920,7 +1225,15 @@ class MainWindow(QMainWindow):
         if s["break"]:
             parts.append(f"{s['break']} breaks")
         if self.session:
-            el = int(time.monotonic() - self.started_at)
+            now = time.monotonic()
+            t0, n0 = self._rate_mark
+            if now - t0 >= 1.0:
+                self.byte_rate = (s["data"] - n0) / (now - t0)
+                self._rate_mark = (now, s["data"])
+            if self.session.source != SRC_FILE:
+                rate = self.byte_rate
+                parts.append(f"{rate / 1000:.1f} kB/s" if rate >= 1000 else f"{rate:.0f} B/s")
+            el = int(now - self.started_at)
             parts.append(f"{el // 60:02d}:{el % 60:02d}")
         self.status_line.setText("  ·  ".join(parts))
 
@@ -1015,7 +1328,7 @@ class MainWindow(QMainWindow):
                 return su.detect(sig.read_all(), rate)
 
         self.detect_btn.setEnabled(False)
-        self.start_btn.setEnabled(False)
+        self._set_state("detecting")
         self.detect_btn.setText("Detecting…")
         self.job = Job(work, self)
         self.job.result.connect(self._detected)
@@ -1024,7 +1337,7 @@ class MainWindow(QMainWindow):
 
     def _detect_done(self) -> None:
         self.detect_btn.setEnabled(True)
-        self.start_btn.setEnabled(True)
+        self._set_state("idle")
         self.detect_btn.setText("Auto-detect")
 
     def _detect_failed(self, err: str) -> None:
@@ -1061,6 +1374,7 @@ class MainWindow(QMainWindow):
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("sigrok UART console")
+    apply_theme(app)
     signal.signal(signal.SIGINT, signal.SIG_DFL)  # Ctrl-C in the terminal quits
     w = MainWindow()
     w.show()

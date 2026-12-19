@@ -12,20 +12,26 @@ and the raw waveform as well as the text.
 - **Sources:** a live logic analyzer (any sigrok driver, e.g. fx2lafw
   "Saleae Logic" clones), a saved capture (`.sr`, `.vcd`, raw `.bin`), or a
   **demo replay** that needs no hardware.
-- **Console** with a timestamp per line (from the sample position of the
-  line's first byte), colour for errors/warnings/OK/hex numbers, find
-  (Ctrl+F), auto-scroll, and decode errors shown inline (`⟨FE⟩` frame error,
+- **Console** with a timestamp per line, taken from the sample position of
+  the line's first byte: either time since the start, or the gap since the
+  previous line (handy for seeing which boot step is slow). It colours
+  errors, warnings, OK and hex numbers, and has find (Ctrl+F), auto-scroll,
+  line wrap, font zoom, and decode errors shown inline (`⟨FE⟩` frame error,
   `⟨PE⟩` parity error, `⟨BRK⟩` break).
 - **Hex dump** that starts a new row when the line goes quiet, so bursts
   stay visible.
 - **Auto-detect** of baud rate and polarity from the raw signal (see
-  [SIGROK.md](SIGROK.md#detecting-baud-rate-and-polarity)). It warns when
-  many frames fail to decode.
+  [SIGROK.md](SIGROK.md#detecting-baud-rate-and-polarity)). A banner warns
+  when many frames fail to decode.
 - **Save raw samples** as `.sr` while decoding live, and open them in
   PulseView.
 - **sigrok-cli tab** showing every command the app runs, so you can copy
   them into a terminal.
 - Text log of every session in `logs/`.
+- Dark theme, a settings sidebar you can hide (Ctrl+B), live bytes/s in the
+  status bar, and drag-and-drop: drop a `.sr` file on the window to decode
+  it, or a text file to replay it as a demo signal. The window remembers
+  its settings and layout.
 
 | Hex view | Wrong polarity: errors flagged |
 |---|---|
@@ -60,11 +66,18 @@ No pip packages are needed.
    device print something (e.g. power it on) during the capture.
 4. **Start** (F5), then power the device on.
 
-No hardware? Choose **Demo replay** and press Start. Or choose
-**Capture file** and open `examples/boot-inverted-115200.sr`.
+No hardware? Choose **Demo replay** and press Start, or drop
+`examples/boot-inverted-115200.sr` on the window.
 
-Keys: F5 start/stop, Ctrl+F find, F3 / Shift+F3 next/previous, Ctrl+L
-clear, Ctrl+S save the console text.
+| Key | Does |
+|---|---|
+| F5 | Start / stop |
+| Ctrl+O | Open and decode a capture |
+| Ctrl+F, F3, Shift+F3 | Find, next, previous |
+| Ctrl+B | Show / hide the settings sidebar |
+| Ctrl+ + / Ctrl+ - / Ctrl+0 | Bigger / smaller / default font |
+| Ctrl+L | Clear |
+| Ctrl+S | Save the console text |
 
 ## Command line
 
@@ -75,6 +88,7 @@ clear, Ctrl+S save the console text.
 ./sigrok_uart.py detect --seconds 5                     # live: guess baud + polarity
 ./sigrok_uart.py detect -f examples/boot-inverted-115200.sr
 ./sigrok_uart.py decode examples/boot-inverted-115200.sr -t        # text with timestamps
+./sigrok_uart.py decode examples/boot-inverted-115200.sr -T        # ... gap since previous line
 ./sigrok_uart.py simulate examples/boot-log.txt -o test.sr -b 57600 -n   # make test captures
 ```
 
@@ -99,6 +113,7 @@ both polarities.
 | `sigrok_uart.py` | sigrok-cli commands, output parsing, auto-detect, signal simulator; CLI |
 | `SIGROK.md` | sigrok-cli recipes and gotchas for UART work |
 | `examples/` | A boot log as text and as a 1 MS/s inverted-UART capture |
+| `assets/` | Images used by the GUI's theme |
 | `install.sh` | Installs the Debian/Ubuntu packages |
 | `logs/` | Session logs and saved captures (not committed) |
 

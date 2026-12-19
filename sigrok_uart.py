@@ -246,20 +246,39 @@ class AnnotationParser:
 class TextAssembler:
     """Turns data bytes into console text: UTF-8 decoding, CRLF handling,
     ANSI escape stripping, control characters made visible, and an optional
-    timestamp at the start of every line."""
+    timestamp at the start of every line.
 
-    def __init__(self, timestamps: bool = True, inline_errors: bool = True) -> None:
-        self.timestamps = timestamps
+    timestamps: "abs" (seconds since the capture started), "delta" (seconds
+    since the previous line started), or "off". True/False mean abs/off."""
+
+    MODES = ("off", "abs", "delta")
+
+    def __init__(self, timestamps: bool | str = True, inline_errors: bool = True) -> None:
+        if timestamps is True:
+            timestamps = "abs"
+        elif not timestamps:
+            timestamps = "off"
+        if timestamps not in self.MODES:
+            raise ValueError(f"timestamp mode must be one of {self.MODES}")
+        self.mode = timestamps
         self.inline_errors = inline_errors
         self.reset()
+
+    @property
+    def timestamps(self) -> bool:
+        return self.mode != "off"
 
     def reset(self) -> None:
         self.at_line_start = True
         self._utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._esc = ""  # pending ANSI escape sequence
+        self._prev_line: float | None = None
 
-    @staticmethod
-    def stamp(seconds: float) -> str:
+    def stamp(self, seconds: float) -> str:
+        if self.mode == "delta":
+            prev, self._prev_line = self._prev_line, seconds
+            delta = seconds - (prev if prev is not None else seconds)
+            return f"[{'+' + format(delta, '.6f'):>12}] "
         return f"[{seconds:12.6f}] "
 
     def feed(self, ev: Event, seconds: float) -> str:
@@ -729,7 +748,7 @@ def cmd_decode(a) -> int:
     cmd = decode_cmd(file_args(a.file, rate), cfg)
     if a.verbose:
         print("+ " + shell_join(cmd), file=sys.stderr)
-    asm = TextAssembler(timestamps=a.timestamps, inline_errors=True)
+    asm = TextAssembler("delta" if a.delta else "abs" if a.timestamps else "off")
     parser = AnnotationParser()
     counts = {"data": 0, "frame_error": 0, "parity_error": 0, "break": 0, "other": 0}
     with subprocess.Popen(cmd, stdout=subprocess.PIPE) as p:
@@ -792,7 +811,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--data-bits", type=int, default=8)
     c.add_argument("--parity", default="none", choices=PARITIES)
     c.add_argument("--stop-bits", type=float, default=1.0)
-    c.add_argument("-t", "--timestamps", action="store_true")
+    c.add_argument("-t", "--timestamps", action="store_true", help="seconds since the start")
+    c.add_argument("-T", "--delta", action="store_true", help="seconds since the previous line")
     c.add_argument("-v", "--verbose", action="store_true", help="print the sigrok-cli command")
     c.set_defaults(func=cmd_decode)
 
