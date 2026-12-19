@@ -1,0 +1,339 @@
+
+LZMA Decompression...ok
+[eCos][CPU INFO] : CPU Clock = 552000000 : RTC Period = 276000
+MIU CLK = 0x10
+MIU CLK = 0x10
+Hardware Initialize...
+MDrv_MIOMap_Init
+[HAL_MIU_SetPMIOMapBase][1266] Non implement for MIU _gPM_MapBase= bf000000
+MsOS_Init
+_MApi_SystemInit_CreateMemoryPool
+mdrv_gpio_init
+MDrv_IIC_Init
+MDrv_IIC_Init  PORT  1 
+MDrv_IIC_InitPort0: OK
+_MApi_SystemInit_InitHW finish
+===================================================================================== 
+[MAPI_MEMINFO] 64M MIU: System Memory Usage
+[MAPI_MEMINFO] ============================ START         END           SIZE
+[MAPI_MEMINFO] POOL_START                   0x00000000    0x01ee1000    0x01ee1000
+[MAPI_MEMINFO] Cached Pool Start            0x01ee1000    0x020e1000    0x00200000
+[MAPI_MEMINFO] NONCACHED_POOL_START         0x020e1000    0x022e6000    0x00205000
+[MAPI_MEMINFO] 
+[MAPI_MEMINFO] Memory Layout:
+[MAPI_MEMINFO] ============================ START         END           SIZE
+[MAPI_MEMINFO] MM_ADR                       0x022e6000    0x02ed7000    0x00bf1000
+[MAPI_MEMINFO] SECTION_BUF_ADDR             0x02ee6000    0x02ee6000    0x00000000
+[MAPI_MEMINFO] JPD_OUT+INTER+READ BUFF      0x022e6000    0x022e6000    0x00000000
+[MAPI_MEMINFO] SDRAMADDR_FONT               0x02ee6000    0x02ee6000    0x00000000
+[MAPI_MEMINFO] SDRAMADDR_BMP                0x02ee6000    0x02ee6000    0x00000000
+[MAPI_MEMINFO] XC_MENULOAD_BUFFER_ADR       0x02ee6000    0x02eea000    0x00004000
+[MAPI_MEMINFO] TSP_FW_BUF                   0x02eea000    0x02eee000    0x00004000
+[MAPI_MEMINFO] TSP_VQ_BUF                   0x02eee000    0x02eef000    0x00001000
+[MAPI_MEMINFO] GOP_DMAMEM_START             0x02eef000    0x02ef0000    0x00001000
+[MAPI_MEMINFO] GOP_GWIN                     0x02ef0000    0x03420000    0x00530000
+[MAPI_MEMINFO] PM51_LOADER_ADR              0x03420000    0x03424000    0x00004000
+[MAPI_MEMINFO] PM51_MEM_SR_ADDR             0x03424000    0x03428000    0x00004000
+[MAPI_MEMINFO] PM51_MEM_ADR                 0x03428000    0x03429000    0x00001000
+[MAPI_MEMINFO] PM51_LITE_LEN                0x03429000    0x0342d000    0x00004000
+[MAPI_MEMINFO] VE_MEM_START                 0x03430000    0x035d0000    0x001a0000
+[MAPI_MEMINFO] VDEC_MEM_START               0x035d0000    0x03c00000    0x00630000
+[MAPI_MEMINFO] MAD_SE_START                 0x03c00000    0x03d00000    0x00100000
+[MAPI_MEMINFO] MAD_DEC_START                0x03d00000    0x03f00000    0x00200000
+[MAPI_MEMINFO] XC_MEM_START                 0x03f00000    0x04000000    0x00100000
+
+[MAPI_MEMINFO] pFirstAvailableMemory        0x81dc1f38
+
+===================================================================================== 
+
+
+Auth OK
+
+==== TSP Mode Enable ====
+Flash is detected (0x0803, 0x01, 0x02, 0x16)
+MDrv_SERFLASH_GetInfo()
+	u32AccessWidth = 1
+	u32TotalSize   = 8388608
+	u32SecNum      = 128
+	u32SecSize     = 65536
+MApi_DigiTuner_Init mutex id 1985216520 
+MDrv_IIC_Init  PORT  1 
+MDrv_IIC_InitPort0: OK
+=====================Lock status=1
+===================== uIFMaster=5000000
+--------------------------------------------------------------------
+0xd5 0x48 0xb 0x3c 0xcc 0x18 0x40 0xc0 0x0 0x40 0x8a 0x6d 0x80 0x0 0x84 0x9 0x0 0xed 0x0 0x0 0x1 0x84 0x9 0x80 0x69 0xa 0xae 0x7f 0x98 0x1 0x14 0x18 0xc5 0x83 0xf 0xb 0xf 0x28 0xed 0x9e 0xa7 0x4a 0x40 0x3 0x30 0x91 0x0 0x0 0x58 0x0 0x2a 0x0 0x0 0x0 0x0 0x0 0x0 0xf6 0xf6 0x0 0x98 0x70 0x0 0x33 0xb9 0x82 0x0 0x0 0xb7 
+--------------------------------------------------------------------
+MDrv_Demod_Init ok 
+MDrv_Demod_Open ok 
+MDrv_PNL_Init u32PnlRiuBaseAddr = bf200000
+MDrv_PNL_Init u32PMRiuBaseAddr = bf000000
+[_MDrv_PNL_Init_LPLL][286]pstPanelInitData->u16Width=720, pstPanelInitData->u16Height=576
+[_MDrv_PNL_Init_LPLL][288]u16HTotal=864,u16VTotal=625,pstPanelInitData->u16HTotal=864,pstPanelInitData->u16VTotal=625, u16DefaultVFreq=500
+[_MDrv_PNL_Init_Output_Dclk][345]pstPanelInitData->u16Width=720, pstPanelInitData->u16Height=576
+[_MDrv_PNL_Init_Output_Dclk][347]u16HTotal=864,u16VTotal=625,pstPanelInitData->u16HTotal=864,pstPanelInitData->u16VTotal=625, u16DefaultVFreq=500
+[XC,Version] 00625983
+ DAC eTiming =2
+DAC eTiming =2
+HDMITx eTiming =2
+GE_SetOnePixelMode
+
+[GOP_ALL, PID 0][Driver Version]: 0088, BuildNum: 0004, ChangeList: 00643200
+====================
+First GOP driver instance, flush GWIN HW
+====================
+
+GOP_GWIN_RB_ADR : 2ef0000, GOP_REGDMABASE_ADR: 2eef000
+driver GOP init ok
+
+[MDrv_GOP_OC_SetOCEn]    CHIP not support to OSD Compression path 
+
+[MDrv_GOP_OC_SetOCEn]    CHIP not support to OSD Compression path 
+#####
+
+
+MApi_GOP_SetGOPHStart HStart=132
+
+
+#####
+
+
+MApi_GOP_SetGOPHStart HStart=132
+
+
+==== TSP Mode Enable ====
+************************ Start TSP_Init ************************
+ <FWTSP> : >> FwVersion:002F2400 , Date:20120911 
+************************* End TSP_Init *************************
+USB init 
+MDrv_Usb_Init
+Usb init
+The base address is 0xA22C5000
+Base addr is 0xA22C5000
+Top addr is 0xA22E4FFF
+Pages per pool is 32
+Bit map base addr is 0xa22c4fe0
+MDrv_USB_Port_Init  0
+usb_init start, UTMI base 0xbf207500, USBC base 0xbf200e00, UHC base 0xbf204800
+usb_hcd_cpe_ehci_probe
+ehci: 820e0510
+hcd: 820e0544
+The allocated addr is 0xa22c5000, bit_map[0] is 0xFFFFFFFE
+qh: 0xa22c5000, qh->qh_dma: 0x022c5000
+The allocated addr is 0xa22c6000, bit_map[0] is 0xFFFFFFFC
+The allocated addr is 0xa22c7000, bit_map[0] is 0xFFFFFFF8
+qh: 0x022c5000
+usb_set_address  1 after
+USB device product string (index 2) = CPE_AMBA EHCI
+The allocated addr is 0xa22c8000, bit_map[0] is 0xFFFFFFF0
+<register_root_hub> hcd->rh_registered = 1
+InitUSBIntr enter
+Usb start..
+UsbTask..
+usb_init start, UTMI base 0xbf205400, USBC base 0xbf220400, UHC base 0xbf220600
+ehci_cpe_dev_init_Port2 enter
+ehci_hcd_cpe_ehci_drv_probe_Port2 enter
+usb_hcd_cpe_ehci_probe port2
+ehci: 820dea50
+hcd: 820dea84
+The allocated addr is 0xa22c9000, bit_map[0] is 0xFFFFFFE0
+qh: 0xa22c9000, qh->qh_dma: 0x022c9000
+The allocated addr is 0xa22ca000, bit_map[0] is 0xFFFFFFC0
+The allocated addr is 0xa22cb000, bit_map[0] is 0xFFFFFF80
+qh: 0x022c9000
+usb_set_address  1 after
+USB device product string (index 2) = CPE_AMBA EHCI 2
+The allocated addr is 0xa22cc000, bit_map[0] is 0xFFFFFF00
+<register_root_hub> hcd->rh_registered = 1
+InitUSBIntr_Port2 enter
+Usb 2 start..
+UsbTask 2...
+MDrv_Usb_Done .................................................
+create Audio SHM data ...
+
+HAL_MAD_SetMemInfo[DSP_DEC] = 0x03d00000
+
+HAL_MAD2_SetMemInfo[DSP_SE] = 0x03c00000
+msAPI_VDPlayer_Demuxer_ResetDivXPlus
+MM TaskEntry
+???????? Important, get_mmap(ID=0x10), u32Size = 0x00, please check it... 
+???????? Please update the right system configure...
+???????? Important, get_mmap(ID=0xf), u32Size = 0x00, please check it... 
+???????? Please update the right system configure...
+???????? Important,The MMAP ID(18) does not existed!, please check it...
+???????? Please update the right system configure...
+???????? Important, get_mmap(ID=0x11), u32Size = 0x00, please check it... 
+???????? Please update the right system configure...
+???????? Important,The MMAP ID(19) does not existed!, please check it...
+???????? Please update the right system configure...
+???????? Important, get_mmap(ID=0x2d), u32Size = 0x00, please check it... 
+???????? Please update the right system configure...
+???????? Important, get_mmap(ID=0x2e), u32Size = 0x00, please check it... 
+???????? Please update the right system configure...
+===== Check Audio Decoder Protection from hash-key IP =====
+Hash Key Check DD Fail, No DD license!!
+Hash Key Check DDP Fail, No DD+ license!!
+Hash-key Support Generic HE-AAC !!
+Hash Key Check WMA Fail, No WMA license!!
+Hash Key Check DRA Fail, No DRA license!!
+===== Check Protection IP End                         =====
+MDrv_FrontPnl_Init MsOS_CreateMutex SUCCESS 
+MDrv_FrontPnl_Init MsOS_ObtainMutex SUCCESS!! 
+Can't find out selected GPIO device 0!!Please add GPIO device into system.cfg
+==========================================================
+CM_FULL CACHING _ sys_mngr_eim_cfg.c
+CM_FULL CACHING _ Size of STATIC memory defined for Events Information Caching = 8388608 bytes
+CM_FULL CACHING _ If not sufficient, Events Information Caching will suppress information from cache
+==========================================================
+load fw to u32FwSCAddr 3420000
+Wait for PM51 standby...........
+PM51 run ok...........
+E_MBX_CLASS_PM_WAIT - MBX register msg
+E_MBX_CLASS_PM_WAIT - MBX register msg success
+MApi_AUDIO_Initialize doesn't need to init again
+OSD set format
+format = 0xf0f
+SetFBFmt: f, 2ef0000, b40
+OSD set format
+format = 0xf0f
+SetFBFmt: f, 2ef0000, b40
+OSD set format
+format = 0xf0f
+SetFBFmt: f, 2ef0000, b40
+Screen ID == 1100
+OSD set format
+format = 0xf0f
+SetFBFmt: f, 2ef0000, b40
+OSD set format
+format = 0xf0f
+SetFBFmt: f, 2ef0000, b40
+OSD set format
+format = 0xf0f
+SetFBFmt: f, 2ef0000, b40
+OSD set format
+format = 0xf0f
+SetFBFmt: f, 2ef0000, b40
+OSD set format
+format = 0xf0f
+SetFBFmt: f, 2ef0000, b40
+
+
+
+
+COMEDIA START 
+
+
+
+Screen ID == 1120
+Screen ID == 1121
+Screen ID == 1122
+=====================Freq=306000 err=0
+=====================Lock status=1
+===================== uIFMaster=5000000
+non auto 
+pParam->CabParam.u16SymbolRate [6875], eModulationType [2] 
+Tuner Success 
+=====================Freq=306000 err=0
+=====================Lock status=1
+===================== uIFMaster=5000000
+non auto 
+pParam->CabParam.u16SymbolRate [6875], eModulationType [2] 
+Tuner Success 
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+=====================Freq=306000 err=0
+=====================Lock status=1
+===================== uIFMaster=5000000
+non auto 
+pParam->CabParam.u16SymbolRate [6875], eModulationType [2] 
+Tuner Success 
+=====================Freq=306000 err=0
+=====================Lock status=1
+===================== uIFMaster=5000000
+non auto 
+pParam->CabParam.u16SymbolRate [6875], eModulationType [2] 
+Tuner Success 
+Screen ID == 5000
+OSD set format
+format = 0xf0f
+SetFBFmt: f, 2ef0000, b40
+#################mstrDDM_RedButton_SendEvent: 1403
+###########BAN_CheckForRedButton: 6516
+=====================Freq=306000 err=0
+=====================Lock status=1
+===================== uIFMaster=5000000
+non auto 
+pParam->CabParam.u16SymbolRate [6875], eModulationType [2] 
+Tuner Success 
+#################mstrDDM_RedButton_SendEvent: 1403
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+OnTimer(10330)
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+###########BAN_CheckForRedButton: 6516
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+=====================Freq=306000 err=0
+=====================Lock status=1
+===================== uIFMaster=5000000
+non auto 
+pParam->CabParam.u16SymbolRate [6875], eModulationType [2] 
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+Tuner Success 
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
+
+kEVT_BAN_DisplayNoSignal
+Popup ID == 5200
+
+
+_GOP_GWIN_AlignChecker, This FB format needs to 2-pixels alignment !!!
